@@ -1,0 +1,17 @@
+# Temporary: which MP3 packaging the web engine of Ubuntu 22.04 accepts.
+name: Diag
+on: push
+permissions:
+  contents: read
+jobs:
+  mp3:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends gir1.2-webkit2-4.1 python3-gi xvfb xauth dbus-x11 gstreamer1.0-plugins-good gstreamer1.0-plugins-bad gstreamer1.0-libav >/dev/null
+      - run: xvfb-run -a dbus-run-session -- /usr/bin/python3 e2e/diag/view.py 2>&1 | grep -v ALSA | tr ')' '\n' | tail -40
+      - run: GST_DEBUG_NO_COLOR=1 GST_DEBUG="webkitmse*:6,mpegaudioparse:6,baseparse:5,2" xvfb-run -a dbus-run-session -- /usr/bin/python3 e2e/diag/view.py mpeg 2>&1 | grep -vE "ALSA|jack|pulse" | cut -c1-300 | awk '!seen[substr($0,60)]++' | head -170
+      - run: GST_DEBUG_NO_COLOR=1 GST_DEBUG="webkitmse*:6,mpegaudioparse:6,baseparse:5,qtdemux:4,2" xvfb-run -a dbus-run-session -- /usr/bin/python3 e2e/diag/view.py mp4 2>&1 | grep -vE "ALSA|jack|pulse" | cut -c1-300 | awk '!seen[substr($0,60)]++' | head -170

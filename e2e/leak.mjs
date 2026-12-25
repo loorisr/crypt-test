@@ -9,7 +9,7 @@
 // desktop  Linux and Windows. See app.mjs for the build it needs.
 // web      Linux, with Playwright. Run "npm run build" first.
 // control  Linux and Windows, with an installed Chrome or Edge (or BROWSER=path).
-import { execFileSync, spawn } from 'node:child_process';
+import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, readSync, readdirSync, readlinkSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
@@ -145,11 +145,16 @@ function* recentOnWindows(dir) {
 
 function recent() {
   if (windows) return [...new Set(PLACES.flatMap((place) => [...recentOnWindows(place)]))];
-  // Without the rights of the administrator, nothing can be written to the last ones, which are long to go through.
+  // The last ones hold installed programs, belong to the administrator and take minutes to go through.
   const closed = ['/proc', '/sys', '/dev', ...(process.getuid() === 0 ? [] : ['/usr', '/opt', '/snap', '/boot'])];
   const skipped = closed.flatMap((p, i) => (i ? ['-o', '-path', p] : ['-path', p]));
-  const list = execFileSync('find', ['/', '-xdev', '(', ...skipped, ')', '-prune', '-o', '-type', 'f', '-newermt', `@${since / 1000}`, '-print0'], { maxBuffer: 1e9 });
-  return list.toString().split('\0').filter(Boolean);
+  const args = ['/', '-xdev', '(', ...skipped, ')', '-prune', '-o', '-type', 'f', '-newermt', `@${since / 1000}`, '-print0'];
+  const { stdout, stderr, error } = spawnSync('find', args, { maxBuffer: 1e9, env: { ...process.env, LC_ALL: 'C' } });
+  if (error) throw error;
+  // Folders closed to this account are closed to the application too; files may vanish during the search.
+  const problems = stderr.toString().split('\n').filter((line) => line && !/: (Permission denied|No such file or directory)$/.test(line));
+  if (problems.length > 0) throw new Error(problems.join('\n'));
+  return stdout.toString().split('\0').filter(Boolean);
 }
 
 /** Deleted files that a program still holds. Windows cannot hide them: they stay in their folder until closed. */

@@ -1,0 +1,57 @@
+<!doctype html><meta charset="utf-8"><script src="data.js"></script><script>
+const bytes = (b) => Uint8Array.from(atob(b), (c) => c.charCodeAt(0));
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const lines = [];
+const say = (t) => { lines.push(t); document.title = lines.join('\n'); };
+async function mse(name, mime, data, { step = 0, offset = false, duration = 0, mode = '' } = {}) {
+  if (!MediaSource.isTypeSupported(mime)) return say(`${name}: not supported`);
+  const e = document.createElement('audio'); const m = new MediaSource(); const events = [];
+  e.src = URL.createObjectURL(m); document.body.append(e);
+  await new Promise((r) => m.addEventListener('sourceopen', r, { once: true }));
+  const b = m.addSourceBuffer(mime);
+  for (const t of ['error', 'abort']) b.addEventListener(t, () => events.push(t));
+  e.addEventListener('error', () => events.push('media ' + e.error?.message));
+  try {
+    if (duration) m.duration = duration;
+    if (mode) b.mode = mode;
+    if (offset) b.timestampOffset = 0;
+    for (let i = 0; i < data.length; i += step || data.length) {
+      b.appendBuffer(data.slice(i, i + (step || data.length)));
+      await Promise.race([new Promise((r) => b.addEventListener('updateend', r, { once: true })), sleep(2000).then(() => events.push('no updateend'))]);
+    }
+    const before = b.buffered.length ? b.buffered.end(0) : 0;
+    if (!b.updating && m.readyState === 'open') m.endOfStream();
+    await sleep(300);
+    const after = b.buffered.length ? b.buffered.end(0) : 0;
+    e.play().catch((x) => events.push(x.name));
+    await sleep(1200);
+    say(`${name}: buffered ${before} then ${after}, ready ${e.readyState}, duration ${e.duration}, time ${e.currentTime} ${events}`);
+  } catch (x) { say(`${name}: ${x.name} ${x.message} ${events}`); }
+  e.remove();
+}
+onload = async () => {
+  say(navigator.userAgent);
+  const mp4 = bytes(DATA.mp4), mp3 = bytes(DATA.mp3), raw = bytes(DATA.raw);
+  const which = new URLSearchParams(location.search).get('only');
+  const all = {
+    mp4: () => mse('mp4 whole', 'audio/mp4; codecs="mp3"', mp4),
+    mp4duration: () => mse('mp4 whole + duration', 'audio/mp4; codecs="mp3"', mp4, { duration: 4.02 }),
+    mp4pieces: () => mse('mp4 pieces', 'audio/mp4; codecs="mp3"', mp4, { step: 4096 }),
+    mpeg: () => mse('mpeg whole', 'audio/mpeg', mp3),
+    mpegpieces: () => mse('mpeg pieces', 'audio/mpeg', mp3, { step: 4096, offset: true, duration: 4.02 }),
+    raw: () => mse('mpeg original', 'audio/mpeg', raw),
+    decode: async () => {
+      try { const a = await new OfflineAudioContext(1, 44100, 44100).decodeAudioData(raw.slice().buffer); say(`decodeAudioData: ${a.duration} s, peak ${Math.max(...a.getChannelData(0).subarray(0, 50000))}`); } catch (x) { say(`decodeAudioData: ${x.name} ${x.message}`); }
+    },
+    webcodecs: async () => {
+      if (!globalThis.AudioDecoder) return say('AudioDecoder: none');
+      const r = [];
+      for (const codec of ['mp3', 'flac', 'opus', 'mp4a.40.2']) r.push(`${codec} ${(await AudioDecoder.isConfigSupported({ codec, sampleRate: 44100, numberOfChannels: 1 }).catch((x) => ({ supported: x.name }))).supported}`);
+      say('AudioDecoder: ' + r);
+    },
+    types: () => say(['audio/mp4; codecs="flac"', 'audio/mp4; codecs="opus"', 'audio/webm; codecs="opus"', 'audio/mp4; codecs="mp4a.40.2"'].map((t) => t + ' ' + MediaSource.isTypeSupported(t)).join(', ')),
+  };
+  for (const [name, f] of Object.entries(all)) if (!which || which === name) await f();
+  say('END');
+};
+</script><body>
