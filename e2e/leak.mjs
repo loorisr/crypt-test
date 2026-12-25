@@ -287,8 +287,10 @@ if (mode === 'desktop') {
   await app.see('1 fichier ajouté');
   rmSync(original);
   stop = async () => {
-    await app.click('Verrouiller');
-    await app.see('est verrouillé');
+    // The least favourable end: the system may want to keep a copy of the memory.
+    await app.enter(samples.find((s) => s.name.endsWith('.txt')).name);
+    await app.until('the text', () => !!$('.stage pre'));
+    await app.crash();
     await app.close();
   };
 } else if (mode === 'web') {

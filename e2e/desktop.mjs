@@ -230,6 +230,38 @@ const steps = {
     await app.see(words);
   },
 
+  // Web engines disagree on how they take MP3: each way is tried, whatever this one prefers.
+  async 'play an MP3 both ways'() {
+    const sound = readFileSync(join(import.meta.dirname, 'samples', 'son.mp3'));
+    const long = join(work, 'long.mp3');
+    writeFileSync(long, Buffer.concat(Array(30).fill(sound))); // two minutes
+    await app.click('Retour');
+    app.drop(long);
+    await app.until('the sound', () => !!item('long.mp3'));
+    for (const refused of ['audio/mp4', 'audio/mpeg']) {
+      await app.run((type) => {
+        window.supported ??= MediaSource.isTypeSupported.bind(MediaSource);
+        MediaSource.isTypeSupported = (mime) => !mime.startsWith(type) && window.supported(mime);
+      }, refused);
+      if (!(await app.run(() => ['audio/mpeg', 'audio/mp4; codecs="mp3"'].some((mime) => MediaSource.isTypeSupported(mime))))) continue;
+      await app.enter('long.mp3');
+      await app.until(`sound without ${refused}`, () => $('audio')?.currentTime > 0.5);
+      // Far enough to need data that is not there yet.
+      await app.run(() => void ($('audio').currentTime = 100));
+      await app.until(`sound further on without ${refused}`, () => $('audio').currentTime > 100.5);
+      await back('long.mp3');
+    }
+    await app.run(() => void (MediaSource.isTypeSupported = window.supported));
+  },
+
+  async 'recover from a crash of the web engine'() {
+    await app.crash();
+    app.choose(join(work, 'depuis 7z.coffre'));
+    await app.click('Ouvrir un coffre');
+    await unlock();
+    await app.until('the content', () => !!item('texte.txt'));
+  },
+
   async 'keep the page shut in'() {
     const tries = await app.run(() => {
       const refused = [];

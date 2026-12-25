@@ -3,6 +3,7 @@
 //! Encryption happens in the page (src/core); nothing here sees a password or a key.
 
 mod commands;
+mod crash;
 mod dialogs;
 #[cfg(feature = "e2e")]
 mod e2e;
@@ -22,6 +23,7 @@ fn is_ours(url: &tauri::Url) -> bool {
 }
 
 fn main() {
+    crash::leave_no_dump();
     let builder = tauri::Builder::default().manage(Files::default()).invoke_handler(tauri::generate_handler![
         commands::watch,
         commands::pick,
@@ -60,6 +62,7 @@ fn main() {
                 .on_new_window(|_, _| NewWindowResponse::Deny)
                 .on_download(|_, _| false)
                 .build()?;
+            crash::watch(&window)?;
             sleep::watch(&window);
             #[cfg(feature = "e2e")]
             e2e::listen(window);

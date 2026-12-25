@@ -1,5 +1,5 @@
 // Drives the real desktop application, built with:  npx tauri build --no-bundle --features e2e
-import { spawn } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
 
@@ -84,6 +84,25 @@ export async function start(args = [], env = process.env) {
     /** What the next file dialog answers; null to cancel. */
     choose: (paths) => order({ files: paths && [paths].flat() }),
     drop: (paths) => order({ drop: [paths].flat() }),
+    /** Crashes the page, as a fault of the web engine would, and waits for the next one. */
+    async crash() {
+      const back = async () => {
+        const said = () => document.body.innerText.includes('arrêté brusquement');
+        // There is no page to answer for a moment.
+        for (const end = Date.now() + 15_000; !(await Promise.race([run(said).catch(() => false), sleep(700)])); ) {
+          if (Date.now() > end) throw new Error('the page did not come back');
+        }
+      };
+      if (process.platform === 'win32') {
+        order('crash');
+        return back();
+      }
+      const all = execFileSync('ps', ['-eo', 'pid,ppid,comm']).toString().split('\n').map((l) => l.trim().split(/\s+/));
+      const below = (parent) => all.filter(([, ppid]) => ppid === String(parent)).flatMap((l) => [l, ...below(l[0])]);
+      const [page] = below(child.pid).find(([, , name]) => name.startsWith('WebKitWebP'));
+      process.kill(Number(page), 'SIGABRT');
+      return back();
+    },
     async close() {
       child.stdin.end();
       return Promise.race([exited, sleep(8000).then(() => { child.kill('SIGKILL'); throw new Error('the application did not close'); })]);

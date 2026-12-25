@@ -595,7 +595,8 @@ if (!globalThis.crypto?.subtle) {
 } else {
   render();
   if (desktop) {
-    desktop.watch({ lock, drop: dropped });
+    const crash = () => say('Le moteur d’affichage s’est arrêté brusquement : le coffre a été verrouillé. Ce qui était enregistré est intact.');
+    desktop.watch({ lock, crash, drop: dropped });
     void attempt(async () => openPicked(await desktop!.launched()));
     // The menu of the web engine offers to save or print what is on screen, in clear.
     addEventListener('contextmenu', (e) => {

@@ -52,7 +52,9 @@ async function choosePlans(video: InputVideoTrack | null, audio: InputAudioTrack
       plans.push({ mime: mp4, video: v, audio: a, format: () => new Mp4OutputFormat({ fastStart: 'fragmented', minimumFragmentDuration: 0.5 }) });
     }
     const webm = `${type}/webm; codecs="${list}"`;
-    if (Mse.isTypeSupported(webm)) {
+    // WebM only takes the codecs meant for it, whatever the browser claims.
+    const fits = [v?.codec, a?.codec].every((codec) => !codec || new WebMOutputFormat().getSupportedCodecs().includes(codec));
+    if (fits && Mse.isTypeSupported(webm)) {
       plans.push({ mime: webm, video: v, audio: a, format: () => new WebMOutputFormat({ appendOnly: true, minimumClusterDuration: 0.5 }) });
     }
     if (!v && a?.codec === 'mp3' && Mse.isTypeSupported('audio/mpeg')) {
@@ -83,14 +85,14 @@ export async function play(source: Source, element: HTMLMediaElement, onError: (
       await feeder.start(duration);
       // Some web engines announce formats that they then swallow without a word.
       if (!(await feeder.accepted())) {
-        feeder.stop();
+        await feeder.stop();
         if (feeder.error instanceof VaultError) throw feeder.error; // the file itself is damaged
         continue;
       }
       return {
         silent: audioTrack !== null && plan.audio === null,
         stop() {
-          feeder.stop();
+          void feeder.stop();
           input.dispose();
         },
       };
@@ -151,12 +153,26 @@ class Feeder {
     return false;
   }
 
-  stop(): void {
+  stop(): Promise<void> {
     this.#run++;
     this.#element.removeEventListener('seeking', this.#onSeeking);
-    this.#element.pause();
-    this.#element.removeAttribute('src');
-    this.#element.load();
+    return this.#release();
+  }
+
+  async #release(): Promise<void> {
+    const element = this.#element;
+    // GStreamer (Linux) can crash, and the page with it, when a player is taken away while it starts: it finishes
+    // first, unseen and unheard.
+    if (this.#started && element.currentTime === 0 && !element.error) {
+      element.muted = true;
+      element.hidden = true;
+      document.body.append(element);
+      for (let waited = 0; waited < 2000 && element.currentTime === 0 && !element.error; waited += 50) await sleep(50);
+      element.remove();
+    }
+    element.pause();
+    element.removeAttribute('src');
+    element.load();
   }
 
   #onSeeking = () => {
@@ -229,7 +245,9 @@ class Feeder {
     const audioSink = audio && new EncodedPacketSink(audio);
     const firstVideo = videoSink && ((await videoSink.getKeyPacket(time)) ?? (await videoSink.getFirstKeyPacket()));
     const from = firstVideo ? Math.min(firstVideo.timestamp, time) : time;
-    const firstAudio = audioSink && ((await audioSink.getPacket(from)) ?? (await audioSink.getFirstPacket()));
+    let firstAudio = audioSink && ((await audioSink.getPacket(from)) ?? (await audioSink.getFirstPacket()));
+    // Timestamps before zero are encoder warm-up. Browsers throw everything away when a run starts there.
+    while (firstAudio && firstAudio.timestamp < 0) firstAudio = await audioSink!.getNextPacket(firstAudio);
 
     if (this.#plan.untimed) this.#buffer.timestampOffset = firstAudio?.timestamp ?? 0;
 
@@ -254,7 +272,6 @@ class Feeder {
         const lane = lanes.filter((l) => l.packet).sort((a, b) => a.packet!.timestamp - b.packet!.timestamp)[0];
         if (!lane) break;
         const { timestamp, duration } = lane.packet!;
-        // Timestamps before zero are encoder warm-up.
         if (timestamp >= 0) await lane.send(lane.packet!);
         this.#head = timestamp + duration;
         await lane.advance();

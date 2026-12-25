@@ -297,11 +297,15 @@ version = "0.1.0"
 dependencies = [
  "coffre-files",
  "gio",
+ "libc",
  "rfd",
  "serde",
  "serde_json",
  "tauri",
  "tauri-build",
+ "webkit2gtk",
+ "webview2-com",
+ "windows-core",
  "windows-sys 0.101.0",
 ]
 

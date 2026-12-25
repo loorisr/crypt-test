@@ -54,10 +54,11 @@ const api = {
   exportWrite: (id: number, data: Bytes) => ask<void>('export_write', data, { id }),
   exportEnd: (id: number, complete: boolean) => ask<void>('export_end', { id, complete }),
 
-  /** `lock`: the computer is about to sleep, or its session was locked. */
-  watch(on: { lock(): void; drop(picked: Picked): void }): void {
-    const page = new Channel<'lock' | 'drop'>((event) => {
+  /** `lock`: the computer is about to sleep, or its session was locked. `crash`: this page replaces one that crashed. */
+  watch(on: { lock(): void; crash(): void; drop(picked: Picked): void }): void {
+    const page = new Channel<'lock' | 'crash' | 'drop'>((event) => {
       if (event === 'lock') on.lock();
+      else if (event === 'crash') on.crash();
       else void ask<Picked>('dropped').then(on.drop);
     });
     void ask('watch', { page });

@@ -51,6 +51,7 @@ pub struct Files {
     exports: Table<Mutex<Option<Export>>>,
     dropped: Mutex<Vec<PathBuf>>,
     launched: AtomicBool,
+    crashed: AtomicBool,
     page: Mutex<Option<Channel<Event>>>,
 }
 
@@ -61,6 +62,8 @@ pub enum Event {
     Lock,
     /// Files were dropped on the window: `dropped` gives them.
     Drop,
+    /// The former page crashed.
+    Crash,
 }
 
 impl Files {
@@ -82,6 +85,15 @@ impl Files {
         for (_, export) in lock(&self.exports.0).drain() {
             lock(&export).take();
         }
+    }
+
+    /// The page crashed, another one is about to take its place.
+    pub fn crashed(&self) {
+        self.close();
+        lock(&self.chosen.0).clear();
+        lock(&self.folders.0).clear();
+        *lock(&self.page) = None;
+        self.crashed.store(true, Ordering::Relaxed);
     }
 
     fn keep(&self, paths: &[PathBuf]) -> Result<Picked> {
@@ -149,6 +161,9 @@ impl Raw<'_> {
 #[tauri::command]
 pub fn watch(files: State<Files>, page: Channel<Event>) {
     *lock(&files.page) = Some(page);
+    if files.crashed.swap(false, Ordering::Relaxed) {
+        files.tell(Event::Crash);
+    }
 }
 
 #[tauri::command]

@@ -2,6 +2,7 @@
 //!   {"run": "script"}   runs it in the page, and answers with its value
 //!   {"files": ["path"]} what the next file dialog will answer, without being shown; null to cancel
 //!   {"drop": ["path"]}  as if these files were dropped on the window
+//!   "crash"             crashes the page (Windows)
 
 use std::collections::VecDeque;
 use std::io::stdin;
@@ -19,6 +20,8 @@ enum Order {
     Run(String),
     Files(Option<Vec<PathBuf>>),
     Drop(Vec<PathBuf>),
+    #[cfg(windows)]
+    Crash,
 }
 
 static ANSWERS: Mutex<VecDeque<Option<Vec<PathBuf>>>> = Mutex::new(VecDeque::new());
@@ -34,6 +37,8 @@ pub fn listen(window: WebviewWindow) {
                 Order::Run(script) => window.eval_with_callback(script, |value| println!("{value}")).unwrap(),
                 Order::Files(paths) => ANSWERS.lock().unwrap().push_back(paths),
                 Order::Drop(paths) => window.state::<Files>().drop(paths),
+                #[cfg(windows)]
+                Order::Crash => crate::crash::cause(&window),
             }
         }
         window.app_handle().exit(0);
