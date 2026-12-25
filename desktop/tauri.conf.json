@@ -24,7 +24,7 @@
     "linux": {
       "deb": {
         "section": "utils",
-        "recommends": ["gstreamer1.0-plugins-good", "gstreamer1.0-libav"],
+        "recommends": ["gstreamer1.0-plugins-good", "gstreamer1.0-plugins-bad", "gstreamer1.0-libav"],
         "files": { "/usr/share/mime/packages/coffre.xml": "coffre.mime.xml" }
       }
     },

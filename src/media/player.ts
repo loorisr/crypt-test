@@ -3,6 +3,7 @@ import {
   MP4, Mp3OutputFormat, Mp4OutputFormat, OGG, Output, QTFF, StreamTarget, WAVE, WEBM, WebMOutputFormat,
   type EncodedPacket, type InputAudioTrack, type InputVideoTrack, type OutputFormat,
 } from 'mediabunny';
+import { VaultError } from '../core/errors.ts';
 import type { Source } from '../core/source.ts';
 
 /**
@@ -30,8 +31,10 @@ interface Plan {
   untimed?: boolean;
 }
 
-async function choosePlan(video: InputVideoTrack | null, audio: InputAudioTrack | null): Promise<Plan | null> {
-  if (!Mse) return null;
+/** What the browser says it can play, the best first. */
+async function choosePlans(video: InputVideoTrack | null, audio: InputAudioTrack | null): Promise<Plan[]> {
+  if (!Mse) return [];
+  const plans: Plan[] = [];
   const videoCodec = await video?.getCodecParameterString();
   const audioCodec = await audio?.getCodecParameterString();
   const combos: [InputVideoTrack | null, InputAudioTrack | null, string[]][] = [];
@@ -46,17 +49,17 @@ async function choosePlan(video: InputVideoTrack | null, audio: InputAudioTrack 
     const list = codecs.join(',');
     const mp4 = `${type}/mp4; codecs="${list}"`;
     if (Mse.isTypeSupported(mp4)) {
-      return { mime: mp4, video: v, audio: a, format: () => new Mp4OutputFormat({ fastStart: 'fragmented', minimumFragmentDuration: 0.5 }) };
+      plans.push({ mime: mp4, video: v, audio: a, format: () => new Mp4OutputFormat({ fastStart: 'fragmented', minimumFragmentDuration: 0.5 }) });
     }
     const webm = `${type}/webm; codecs="${list}"`;
     if (Mse.isTypeSupported(webm)) {
-      return { mime: webm, video: v, audio: a, format: () => new WebMOutputFormat({ appendOnly: true, minimumClusterDuration: 0.5 }) };
+      plans.push({ mime: webm, video: v, audio: a, format: () => new WebMOutputFormat({ appendOnly: true, minimumClusterDuration: 0.5 }) });
     }
     if (!v && a?.codec === 'mp3' && Mse.isTypeSupported('audio/mpeg')) {
-      return { mime: 'audio/mpeg', video: null, audio: a, untimed: true, format: () => new Mp3OutputFormat({ xingHeader: false }) };
+      plans.push({ mime: 'audio/mpeg', video: null, audio: a, untimed: true, format: () => new Mp3OutputFormat({ xingHeader: false }) });
     }
   }
-  return null;
+  return plans;
 }
 
 export interface Playback {
@@ -74,17 +77,25 @@ export async function play(source: Source, element: HTMLMediaElement, onError: (
     if (!(await input.canRead())) throw new UnsupportedMedia();
     const videoTrack = await input.getPrimaryVideoTrack();
     const audioTrack = await input.getPrimaryAudioTrack();
-    const plan = await choosePlan(videoTrack, audioTrack);
-    if (!plan) throw new UnsupportedMedia();
-    const feeder = new Feeder(plan, element, onError);
-    await feeder.start(await input.computeDuration());
-    return {
-      silent: audioTrack !== null && plan.audio === null,
-      stop() {
+    const duration = await input.computeDuration();
+    for (const plan of await choosePlans(videoTrack, audioTrack)) {
+      const feeder = new Feeder(plan, element, onError);
+      await feeder.start(duration);
+      // Some web engines announce formats that they then swallow without a word.
+      if (!(await feeder.accepted())) {
         feeder.stop();
-        input.dispose();
-      },
-    };
+        if (feeder.error instanceof VaultError) throw feeder.error; // the file itself is damaged
+        continue;
+      }
+      return {
+        silent: audioTrack !== null && plan.audio === null,
+        stop() {
+          feeder.stop();
+          input.dispose();
+        },
+      };
+    }
+    throw new UnsupportedMedia();
   } catch (error) {
     input.dispose();
     throw error;
@@ -98,6 +109,10 @@ class Feeder {
   readonly #media = new Mse!();
   #buffer!: SourceBuffer;
   #url = '';
+  error: unknown = null;
+  #sent = false;
+  /** Past the first data, a failure is an error to show; before, a reason to try something else. */
+  #started = false;
   /** Identifies the current run; an older one stops as soon as it notices. */
   #run = 0;
   #running: Promise<void> = Promise.resolve();
@@ -121,6 +136,19 @@ class Feeder {
     this.#media.duration = duration;
     this.#element.addEventListener('seeking', this.#onSeeking);
     this.#restart(0);
+  }
+
+  /** Whether the browser made something of the first data. */
+  async accepted(): Promise<boolean> {
+    // The disk can be slow: only the browser is timed.
+    for (let waited = 0; waited < 3000 && !this.error; waited += this.#sent ? 50 : 0) {
+      if (this.#buffer.buffered.length > 0) {
+        this.#started = true;
+        return true;
+      }
+      await sleep(50);
+    }
+    return false;
   }
 
   stop(): void {
@@ -158,7 +186,9 @@ class Feeder {
         await this.#feed(run, time);
       })
       .catch((error) => {
-        if (run === this.#run) this.#onError(error);
+        if (run !== this.#run) return;
+        this.error = error;
+        if (this.#started) this.#onError(error);
       });
   }
 
@@ -179,6 +209,7 @@ class Feeder {
       try {
         this.#buffer.appendBuffer(data);
         await this.#idle();
+        this.#sent = true;
         return;
       } catch (error) {
         if ((error as Error).name !== 'QuotaExceededError') throw error;

@@ -145,7 +145,9 @@ function* recentOnWindows(dir) {
 
 function recent() {
   if (windows) return [...new Set(PLACES.flatMap((place) => [...recentOnWindows(place)]))];
-  const skipped = ['/proc', '/sys', '/dev'].flatMap((p, i) => (i ? ['-o', '-path', p] : ['-path', p]));
+  // Without the rights of the administrator, nothing can be written to the last ones, which are long to go through.
+  const closed = ['/proc', '/sys', '/dev', ...(process.getuid() === 0 ? [] : ['/usr', '/opt', '/snap', '/boot'])];
+  const skipped = closed.flatMap((p, i) => (i ? ['-o', '-path', p] : ['-path', p]));
   const list = execFileSync('find', ['/', '-xdev', '(', ...skipped, ')', '-prune', '-o', '-type', 'f', '-newermt', `@${since / 1000}`, '-print0'], { maxBuffer: 1e9 });
   return list.toString().split('\0').filter(Boolean);
 }
