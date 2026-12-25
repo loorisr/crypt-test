@@ -91,5 +91,15 @@
   "desktopName": "coffre.desktop",
   "engines": {
     "node": ">=22.18"
+  },
+  "overrides": {
+    "app-builder-lib": {
+      "minimatch": "11.0.23",
+      "semver": "7.8.6"
+    },
+    "@electron/universal": {
+      "minimatch": "11.0.23"
+    },
+    "tar": "8.2.1"
   }
 }

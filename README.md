@@ -62,6 +62,9 @@ npm run pack:linux    # AppImage dans release/
 npm run pack:win      # installateur et ZIP, à lancer sous Windows
 ```
 
+La page web est publiée sur GitHub Pages à chaque envoi sur `main` (dans les réglages du dépôt : *Settings → Pages →
+Source : GitHub Actions*).
+
 Recherche de données déchiffrées sur le disque (Linux, avec Playwright) :
 
 ```sh

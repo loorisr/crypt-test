@@ -29,7 +29,17 @@ const offline = (): Plugin => ({
 export default defineConfig({
   base: './',
   // assetsInlineLimit: the security policy refuses inlined scripts and workers.
-  build: { target: 'es2023', assetsInlineLimit: 0, modulePreload: { polyfill: false } },
+  build: {
+    target: 'es2023',
+    assetsInlineLimit: 0,
+    modulePreload: { polyfill: false },
+    rollupOptions: {
+      output: {
+        // Not every web server knows that .mjs is JavaScript, and browsers refuse a worker with the wrong type.
+        assetFileNames: ({ names }) => `assets/[name]-[hash]${names[0]?.endsWith('.mjs') ? '.js' : '[extname]'}`,
+      },
+    },
+  },
   worker: { format: 'es' },
   plugins: [offline()],
 });
