@@ -2,8 +2,8 @@
 const bytes = (b) => Uint8Array.from(atob(b), (c) => c.charCodeAt(0));
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const lines = [];
-const say = (t) => { lines.push(t); document.title = lines.join('\n'); };
-async function mse(name, mime, data, { step = 0, offset = false, duration = 0, mode = '' } = {}) {
+const say = (t) => { console.log(t); if (t === 'END') document.title = t; };
+async function mse(name, mime, data, { step = 0, offset = false, duration = 0, mode = '', abort = false } = {}) {
   if (!MediaSource.isTypeSupported(mime)) return say(`${name}: not supported`);
   const e = document.createElement('audio'); const m = new MediaSource(); const events = [];
   e.src = URL.createObjectURL(m); document.body.append(e);
@@ -14,6 +14,7 @@ async function mse(name, mime, data, { step = 0, offset = false, duration = 0, m
   try {
     if (duration) m.duration = duration;
     if (mode) b.mode = mode;
+    if (abort) b.abort();
     if (offset) b.timestampOffset = 0;
     for (let i = 0; i < data.length; i += step || data.length) {
       b.appendBuffer(data.slice(i, i + (step || data.length)));
@@ -21,10 +22,10 @@ async function mse(name, mime, data, { step = 0, offset = false, duration = 0, m
     }
     const before = b.buffered.length ? b.buffered.end(0) : 0;
     if (!b.updating && m.readyState === 'open') m.endOfStream();
-    await sleep(300);
+    await sleep(150);
     const after = b.buffered.length ? b.buffered.end(0) : 0;
     e.play().catch((x) => events.push(x.name));
-    await sleep(1200);
+    await sleep(150);
     say(`${name}: buffered ${before} then ${after}, ready ${e.readyState}, duration ${e.duration}, time ${e.currentTime} ${events}`);
   } catch (x) { say(`${name}: ${x.name} ${x.message} ${events}`); }
   e.remove();
@@ -39,6 +40,12 @@ onload = async () => {
     mp4pieces: () => mse('mp4 pieces', 'audio/mp4; codecs="mp3"', mp4, { step: 4096 }),
     mpeg: () => mse('mpeg whole', 'audio/mpeg', mp3),
     mpegpieces: () => mse('mpeg pieces', 'audio/mpeg', mp3, { step: 4096, offset: true, duration: 4.02 }),
+    abort: () => mse('mpeg abort first', 'audio/mpeg', mp3, { abort: true }),
+    abortoffset: () => mse('mpeg abort, offset, duration', 'audio/mpeg', mp3, { abort: true, offset: true, duration: 4.02 }),
+    small: () => mse('mpeg 209 bytes', 'audio/mpeg', mp3, { step: 209 }),
+    small2: () => mse('mpeg 418 bytes', 'audio/mpeg', mp3, { step: 418 }),
+    middle: () => mse('mpeg 2048 bytes', 'audio/mpeg', mp3, { step: 2048 }),
+    smallabort: () => mse('mpeg 209 bytes, abort', 'audio/mpeg', mp3, { step: 209, abort: true }),
     raw: () => mse('mpeg original', 'audio/mpeg', raw),
     decode: async () => {
       try { const a = await new OfflineAudioContext(1, 44100, 44100).decodeAudioData(raw.slice().buffer); say(`decodeAudioData: ${a.duration} s, peak ${Math.max(...a.getChannelData(0).subarray(0, 50000))}`); } catch (x) { say(`decodeAudioData: ${x.name} ${x.message}`); }
