@@ -50,6 +50,12 @@ jobs:
       - run: npx tauri build --no-bundle --features e2e
       - run: ${{ runner.os == 'Linux' && 'xvfb-run -a dbus-run-session --' || '' }} node e2e/desktop.mjs
       - run: ${{ runner.os == 'Linux' && 'xvfb-run -a dbus-run-session --' || '' }} node e2e/leak.mjs desktop
+        continue-on-error: ${{ runner.os == 'Linux' }}
+      - if: runner.os == 'Linux'
+        run: |
+          sudo apt-get install -y -qq pulseaudio
+          dpkg -l | grep -E "gstreamer|webkit2gtk" | awk '{print $2, $3}'
+          GST_DEBUG=2 xvfb-run -a dbus-run-session -- bash -c "pulseaudio --start --exit-idle-time=-1; VERBOSE=1 node e2e/leak.mjs desktop"
       - run: ${{ runner.os == 'Linux' && 'xvfb-run -a' || '' }} node e2e/leak.mjs control
 
       # What is distributed.

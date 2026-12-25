@@ -170,6 +170,9 @@ function* deleted() {
   }
 }
 
+/** Folder of the web engine of the desktop application. */
+const ENGINE = /[\\/](EBWebView|local\.coffre)[\\/]/;
+let engineFiles = 0;
 const unread = new Set();
 function scan(when) {
   const found = new Set();
@@ -182,6 +185,7 @@ function scan(when) {
     const n = search(path, label, found);
     if (n < 0) unread.add(label);
     else [files, bytes] = [files + 1, bytes + n];
+    if (n >= 0 && ENGINE.test(path)) engineFiles++;
   }
   for (const [path, target] of deleted()) {
     held++;
@@ -234,6 +238,14 @@ const state = () => {
   return stage?.querySelector('img, pre, canvas') ? 'shown' : null;
 };
 
+/** Why nothing came. Runs in the page. */
+const details = () => {
+  const media = document.querySelector('.stage video, .stage audio');
+  if (!media) return document.body.innerText.slice(0, 300);
+  const { currentTime, duration, readyState, networkState, paused, error, buffered } = media;
+  return JSON.stringify({ currentTime, duration, readyState, networkState, paused, error: error?.message, buffered: buffered.length && buffered.end(0) });
+};
+
 /** Opens every sample. `ui` hides the difference between Playwright and app.mjs. */
 async function openAll(ui) {
   let shown = 0;
@@ -241,7 +253,7 @@ async function openAll(ui) {
   await ui.click('Déverrouiller');
   for (const { name } of samples) {
     await ui.enter(name);
-    const result = await ui.until(`the display of ${name.replace(secret, 'SECRET')}`, state);
+    const result = await ui.until('something on the screen', state).catch(async () => `not shown: nothing came. ${await ui.until('details', details)}`);
     console.log(`   ${name.replace(secret, 'SECRET').padEnd(26)} ${result}`);
     if (!result.startsWith('not shown')) shown++;
     await sleep(150);
@@ -251,12 +263,14 @@ async function openAll(ui) {
     }
   }
   console.log(`${shown}/${samples.length} samples displayed or opened`);
+  return samples.length - shown;
 }
 
 let stop;
+let missing = 0;
 if (mode === 'desktop') {
   const app = await start([vaultPath], env);
-  await openAll(app);
+  missing = await openAll(app);
   // Adding must not leave a copy either.
   const original = join(work, `${secret}-added.txt`);
   writeFileSync(original, `${secret} added\n`.repeat(100_000));
@@ -286,7 +300,7 @@ if (mode === 'desktop') {
   const chooser = page.waitForEvent('filechooser');
   await page.getByRole('button', { name: 'Ouvrir un coffre ou une archive' }).click();
   await (await chooser).setFiles(vaultPath);
-  await openAll({
+  missing = await openAll({
     fill: (label, value) => page.getByLabel(label).fill(value),
     click: (name) => page.getByRole('button', { name, exact: true }).last().click(),
     enter: (name) => page.locator('.folder .open', { has: page.getByText(name, { exact: true }) }).click(),
@@ -316,12 +330,15 @@ await stop();
 await sleep(1500);
 for (const f of scan('after closing')) found.add(f);
 // The logs of the system itself can stay locked; nothing of ours may.
-const ours = [...unread].filter((f) => /EBWebView|local\.coffre|^[\\/](home|tmp)/.test(f));
-if (ours.length) console.log('UNREADABLE', ours);
+const ours = [...unread].filter((f) => ENGINE.test(f) || /^[\\/](home|tmp)/.test(f));
+for (const f of unread) console.log('   unreadable:', f);
+if (mode === 'desktop') console.log(`${engineFiles} files of the web engine searched`);
 server.close();
 rmSync(work, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
 
 for (const f of [...found].slice(0, 15)) console.log('  ', f.replaceAll(secret, 'SECRET'));
-const expected = mode === 'control' ? found.size > 0 : found.size === 0 && ours.length === 0;
+// A file that was not displayed proves nothing (all those of the samples folder can be), nor does an empty search.
+const complete = (missing === 0 || process.argv.length > 3) && !(windows && mode === 'desktop' && engineFiles === 0);
+const expected = mode === 'control' ? found.size > 0 : found.size === 0 && ours.length === 0 && complete;
 console.log(expected ? 'OK' : 'FAILED');
 process.exit(expected ? 0 : 1);

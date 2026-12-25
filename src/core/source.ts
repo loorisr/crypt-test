@@ -44,7 +44,8 @@ export function streamOf(source: Source): ReadableStream<Bytes> {
         pos = end;
       },
     },
-    { highWaterMark: 0 },
+    // The next piece is read while the current one is being encrypted or written.
+    { highWaterMark: 2 },
   );
 }
 
