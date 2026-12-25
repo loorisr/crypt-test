@@ -11,15 +11,12 @@ use crate::commands::EXTENSION;
 #[serde(rename_all = "camelCase")]
 pub enum Kind {
     Vault,
-    Archive,
     Files,
     Folder,
     /// Folder that receives an export.
     #[serde(skip)]
     Destination,
 }
-
-const ARCHIVES: [&str; 11] = ["zip", "7z", "rar", "tar", "tgz", "gz", "bz2", "xz", "cab", "iso", "zst"];
 
 pub async fn open(window: &WebviewWindow, kind: Kind) -> Option<Vec<PathBuf>> {
     #[cfg(feature = "e2e")]
@@ -31,10 +28,6 @@ pub async fn open(window: &WebviewWindow, kind: Kind) -> Option<Vec<PathBuf>> {
     let files = match kind {
         Kind::Vault => {
             let dialog = dialog.set_title("Ouvrir un coffre").add_filter("Coffre", &[EXTENSION]);
-            one(dialog.add_filter("Tous les fichiers", &["*"]).pick_file().await)
-        }
-        Kind::Archive => {
-            let dialog = dialog.set_title("Ouvrir une archive").add_filter("Archives", &ARCHIVES);
             one(dialog.add_filter("Tous les fichiers", &["*"]).pick_file().await)
         }
         Kind::Files => dialog.set_title("Ajouter des fichiers").pick_files().await,

@@ -36,7 +36,7 @@ const bytes = async (command: string, args: object): Promise<Bytes> => new Uint8
 
 /** What the desktop application adds to the page. */
 const api = {
-  pick: (kind: 'vault' | 'archive' | 'files' | 'folder') => ask<Picked>('pick', { kind }),
+  pick: (kind: 'vault' | 'files' | 'folder') => ask<Picked>('pick', { kind }),
   /** File given on the command line (double click on a vault). */
   launched: () => ask<Picked>('launched'),
   source: ({ id, size }: PickedFile): Source => ({ size, read: (start, end) => bytes('chosen_read', { id, start, end }) }),

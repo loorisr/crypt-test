@@ -204,6 +204,32 @@ const steps = {
     assert.deepEqual(await app.names(), ['gros fichier (2).bin', 'gros fichier.bin', 'renommé.txt', 'vide (2).txt', 'vide.txt']);
   },
 
+  async 'open archives, and put one in a vault'() {
+    await app.click('Verrouiller');
+    await app.see('est verrouillé');
+    const archives = join(import.meta.dirname, 'samples');
+    app.drop(join(archives, 'archive.zip'));
+    await app.until('the ZIP', () => !!item('texte.txt'));
+    await app.click('Fermer');
+    app.drop(join(archives, 'secret.7z'));
+    await app.fill('Mot de passe de l’archive', 'faux');
+    await app.click('Ouvrir');
+    await app.see('Mot de passe incorrect');
+    await app.fill('Mot de passe de l’archive', 'motdepasse');
+    await app.click('Ouvrir');
+    await app.until('the 7z', () => !!item('texte.txt'));
+
+    await app.click('Mettre dans un coffre');
+    await app.fill('Mot de passe', password);
+    await app.fill('Le même, encore une fois', password);
+    app.choose(join(work, 'depuis 7z.coffre'));
+    await app.click('Choisir l’emplacement…');
+    await app.see('1 fichier ajouté');
+    await app.enter('texte.txt');
+    const words = readFileSync(join(archives, 'texte.txt'), 'utf8').slice(0, 64);
+    await app.see(words);
+  },
+
   async 'keep the page shut in'() {
     const tries = await app.run(() => {
       const refused = [];

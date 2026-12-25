@@ -55,10 +55,9 @@ function readable(error: Error): string {
   return error.message;
 }
 
-const pickFile = (): Promise<File | undefined> =>
+const pickFile = (accept = ''): Promise<File | undefined> =>
   new Promise((resolve) => {
-    // No filter: phones grey out the types they do not know.
-    const input = h('input', { type: 'file' });
+    const input = h('input', { type: 'file', accept });
     input.onchange = () => resolve(input.files?.[0]);
     input.oncancel = () => resolve(undefined);
     input.click();
@@ -364,18 +363,21 @@ function home(): HTMLElement {
       button('Déverrouiller', 'lock', () => unlock(origin), 'primary'),
     );
   }
+  const openAny = async (accept?: string) => {
+    const file = await pickFile(accept);
+    if (file) await openBlob(file);
+  };
   if (desktop) {
     box.append(
       button('Ouvrir un coffre', 'folder', async () => openPicked(await desktop!.pick('vault')), origin ? '' : 'primary'),
       button('Créer un coffre', 'plus', createVault),
-      button('Ouvrir une archive', 'archive', async () => openPicked(await desktop!.pick('archive'))),
+      // Chosen through the web engine: 7z reads such a file piece by piece, whatever its size.
+      button('Ouvrir une archive', 'archive', () => openAny('.zip,.7z,.rar,.tar,.tgz,.gz,.bz2,.xz,.cab,.iso')),
     );
   } else {
     box.append(
-      button('Ouvrir un coffre ou une archive', 'folder', async () => {
-        const file = await pickFile();
-        if (file) await openBlob(file);
-      }, origin ? '' : 'primary'),
+      // No filter: phones grey out the types they do not know.
+      button('Ouvrir un coffre ou une archive', 'folder', () => openAny(), origin ? '' : 'primary'),
       h('p', { className: 'note' }, 'Le fichier reste sur cet appareil et s’ouvre en mémoire. Pour créer ou modifier un coffre, utilise l’application Windows ou Linux.'),
     );
   }
