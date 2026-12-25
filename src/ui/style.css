@@ -10,6 +10,7 @@
   --on-accent: light-dark(#ffffff, #05231b);
   --danger: light-dark(#b0261d, #ff8f85);
   --on-danger: light-dark(#ffffff, #3a0703);
+  --warning: light-dark(#b26a00, #f0b458);
   font: 16px/1.45 system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
 }
 
@@ -473,6 +474,37 @@ dialog .error {
   background: var(--bg);
   border: 1px solid var(--line);
   border-radius: 10px;
+}
+
+.verdict {
+  display: grid;
+  gap: 6px;
+  min-height: calc(10px + 1.45 * 0.875rem);
+}
+
+.verdict .bar {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 4px;
+}
+
+.verdict i {
+  height: 4px;
+  border-radius: 2px;
+  background: var(--line);
+}
+
+.verdict[data-level='0'] i:nth-child(-n + 1) {
+  background: var(--danger);
+}
+
+.verdict[data-level='1'] i:nth-child(-n + 2) {
+  background: var(--warning);
+}
+
+.verdict[data-level='2'] i:nth-child(-n + 3),
+.verdict[data-level='3'] i {
+  background: var(--accent);
 }
 
 .choices {

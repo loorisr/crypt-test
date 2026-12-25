@@ -28,6 +28,9 @@ Windows 11, ajouté par l'installateur s'il manque) et WebKitGTK sous Linux.
   d'accueil. Elle doit être servie en HTTPS (ou depuis `localhost`), sans quoi le navigateur bloque le chiffrement.
   « Créer un coffre » chiffre les fichiers choisis dans la page, relit le résultat pour le vérifier, puis propose de
   l'enregistrer. Pour y ajouter des fichiers ensuite, il faut l'application.
+- L'**entropie** affichée sous un nouveau mot de passe estime le nombre d'essais nécessaires pour le trouver, en commençant
+  par le plus probable : mots français, prénoms, mots de passe connus, dates, suites de touches. Elle est calculée sur
+  place. Vise au moins 55 bits : cinq mots tirés au hasard.
 - La compression se choisit à la création et se change dans le menu « … ». Elle est ignorée quand elle n'apporte rien.
 - Le coffre se verrouille après 5 minutes sans activité, et à la mise en veille (application).
 - L'espace des fichiers supprimés est récupéré automatiquement au-delà d'un certain volume, ou depuis le menu « … ».
@@ -102,4 +105,5 @@ npm run build && node e2e/web.mjs            # création d'un coffre dans la pag
 | `e2e` | Tests de la vraie application et recherche de fuites |
 
 Bibliothèques : hash-wasm (MIT), pdf.js (Apache-2.0), zip.js (BSD-3), mediabunny (MPL-2.0), 7-Zip via 7z-wasm (LGPL et
-licence unRAR), Tauri et rfd (MIT ou Apache-2.0).
+licence unRAR), Tauri et rfd (MIT ou Apache-2.0), listes de mots de zxcvbn-ts (MIT ; mots français tirés
+d'OpenSubtitles 2024 via OPUS, ODC-BY ; mots de passe courants de Mark Burnett ; liste diceware de l'EFF).

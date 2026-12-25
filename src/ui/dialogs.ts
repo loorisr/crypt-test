@@ -51,6 +51,34 @@ export interface Field {
   value?: string;
   options?: { value: string; label: string }[];
   hint?: string;
+  /** Comments on what is typed, as it is typed; null to say nothing. */
+  judge?: (value: string) => Promise<Verdict | null>;
+}
+
+export interface Verdict {
+  text: string;
+  /** From 0, bad, to 3. */
+  level: number;
+}
+
+/** Bar and text under a field. */
+function verdictOf(input: HTMLInputElement | HTMLSelectElement, judge: NonNullable<Field['judge']>): HTMLElement {
+  const text = h('small', { role: 'status' });
+  const box = h('div', { className: 'verdict' }, h('div', { className: 'bar' }, h('i'), h('i'), h('i'), h('i')), text);
+  let timer = 0;
+  const update = async () => {
+    const { value } = input;
+    const verdict = await judge(value).catch(() => null);
+    if (value !== input.value) return;
+    box.dataset.level = verdict ? String(verdict.level) : '';
+    text.textContent = verdict?.text ?? '';
+  };
+  input.addEventListener('input', () => {
+    clearTimeout(timer);
+    timer = window.setTimeout(update, 150);
+  });
+  void update();
+  return box;
 }
 
 interface FormOptions<T> {
@@ -81,7 +109,7 @@ export async function form<T>({ title, intro, content, fields, action, dismiss =
     if (hint) input.setAttribute('aria-describedby', hint.id);
     inputs.set(f.name, input);
     if (f.kind === 'checkbox') return h('div', { className: 'check' }, input, h('label', { htmlFor: id }, f.label), hint);
-    return h('div', { className: 'field' }, h('label', { htmlFor: id }, f.label), input, hint);
+    return h('div', { className: 'field' }, h('label', { htmlFor: id }, f.label), input, f.judge && verdictOf(input, f.judge), hint);
   });
   const error = h('p', { className: 'error', role: 'alert', hidden: true });
   const cancel = h('button', { type: 'button', textContent: dismiss });
@@ -95,6 +123,7 @@ export async function form<T>({ title, intro, content, fields, action, dismiss =
   dialog.oncancel = (e) => {
     if (working) e.preventDefault();
   };
+  body.oninput = () => (error.hidden = true);
   body.onsubmit = async (e) => {
     e.preventDefault();
     if (working) return;

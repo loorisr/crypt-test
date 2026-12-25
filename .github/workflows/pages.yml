@@ -1,6 +1,6 @@
 name: Page web
 
-# Publishes the read-only web page. It only contains the program, never a vault.
+# Publishes the web page. It only contains the program, never a vault.
 on:
   push:
     branches: [main]

@@ -87,8 +87,13 @@ async function check(name, options, phone) {
   await page.getByLabel('Mot de passe', { exact: true }).fill('court');
   await press('Créer le coffre');
   await dialog.getByText('Il faut au moins 12 caractères.').waitFor();
+  await dialog.getByText('Trop facile à deviner').waitFor();
+  await page.getByLabel('Mot de passe', { exact: true }).fill('Motdepasse2024!');
+  await dialog.getByText(/^Entropie : environ 2\d bits/).waitFor();
+  await shot('faible');
   await page.getByLabel('Mot de passe', { exact: true }).fill(password);
   await page.getByLabel('Le même, encore une fois').fill(password);
+  await dialog.getByText(/^Entropie : environ 5\d bits\. Moyen/).waitFor();
   await page.getByLabel('Compresser les fichiers').check();
   await page.getByLabel('Nom du coffre').fill('Été : 2026');
   await shot('formulaire');
