@@ -30,10 +30,18 @@ async function syncDir(path: string): Promise<void> {
   }
 }
 
-const fingerprint = async (path: string): Promise<string> => {
-  const s = await stat(path, { bigint: true });
-  return `${s.ino}:${s.size}:${s.mtimeNs}`;
-};
+const HEADER = 4096;
+
+/**
+ * Changes whenever another program saves the vault or replaces the file. The date is left out on purpose:
+ * Windows updates it late, while the file is still open.
+ */
+async function fingerprint(path: string, handle: FileHandle): Promise<string> {
+  const { ino, size } = await stat(path, { bigint: true });
+  const header = Buffer.alloc(HEADER);
+  await handle.read(header, 0, HEADER, 0);
+  return `${ino}:${size}:${header.toString('base64')}`;
+}
 
 /** A container on the disk. Only ever sees encrypted data. */
 export class DiskFile implements FileOps {
@@ -67,7 +75,7 @@ export class DiskFile implements FileOps {
       if (error.code === 'EACCES' || error.code === 'EROFS' || error.code === 'EPERM') return open(this.path, 'r');
       throw error;
     });
-    this.#known = await fingerprint(this.path);
+    this.#known = await fingerprint(this.path, this.#handle);
   }
 
   get #current(): FileHandle {
@@ -77,7 +85,7 @@ export class DiskFile implements FileOps {
 
   /** Refuses to write over a change made by another program (cloud sync, second computer…). */
   async #checkUnchanged(): Promise<void> {
-    if ((await fingerprint(this.path).catch(() => '')) !== this.#known) {
+    if ((await fingerprint(this.path, this.#current).catch(() => '')) !== this.#known) {
       throw new Error('Le fichier du coffre a été modifié ou déplacé par un autre programme. Verrouille puis rouvre le coffre.');
     }
   }
@@ -91,13 +99,13 @@ export class DiskFile implements FileOps {
   async write(position: number, bytes: Uint8Array): Promise<void> {
     await this.#checkUnchanged();
     await writeFully(this.#current, bytes, position);
-    this.#known = await fingerprint(this.path);
+    this.#known = await fingerprint(this.path, this.#current);
   }
 
   async truncate(size: number): Promise<void> {
     await this.#checkUnchanged();
     await this.#current.truncate(size);
-    this.#known = await fingerprint(this.path);
+    this.#known = await fingerprint(this.path, this.#current);
   }
 
   async sync(): Promise<void> {

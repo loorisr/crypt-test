@@ -71,22 +71,25 @@
       ],
       "category": "Utility",
       "icon": "public/icon-512.png",
-      "artifactName": "Coffre-${version}-linux.${ext}"
+      "artifactName": "Coffre-${version}-linux.${ext}",
+      "syncDesktopName": true
     },
     "win": {
       "target": [
         "nsis",
-        "portable"
+        "zip"
       ],
-      "icon": "public/icon-512.png"
+      "icon": "public/icon-512.png",
+      "artifactName": "Coffre-${version}-windows.${ext}"
     },
     "nsis": {
       "oneClick": false,
       "perMachine": false,
       "artifactName": "Coffre-${version}-installation.${ext}"
-    },
-    "portable": {
-      "artifactName": "Coffre-${version}-portable.${ext}"
     }
+  },
+  "desktopName": "coffre.desktop",
+  "engines": {
+    "node": ">=22.18"
   }
 }

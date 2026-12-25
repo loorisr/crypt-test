@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { appendFile, readFile, stat, writeFile } from 'node:fs/promises';
+import { appendFile, copyFile, readFile, rename, stat } from 'node:fs/promises';
 import { test } from 'node:test';
 import { CHUNK } from '../src/core/crypto.ts';
 import { DATA_START, decodeIndex, encodeHead, encodeIndex, type Entry } from '../src/core/format.ts';
@@ -179,13 +179,23 @@ test('a cancelled or failed batch changes nothing', async (t) => {
 });
 
 test('refuses to write over a change made by another program', async (t) => {
-  const { path, vault } = await newVault(t);
-  await appendFile(path, 'x');
-  await assert.rejects(vault.makeDir('d'), /autre programme/);
-  const { path: other, vault: v2 } = await newVault(t);
-  await v2.add([fileOf('a', noise(10))]);
-  await writeFile(other, await readFile(other)); // same content, rewritten
-  await assert.rejects(v2.compact(), /autre programme/);
+  const refused = /autre programme/;
+  const one = await newVault(t);
+  await appendFile(one.path, 'x');
+  await assert.rejects(one.vault.makeDir('d'), refused);
+
+  // Saved by a second instance.
+  const two = await newVault(t);
+  await (await reopen(t, two.path)).makeDir('ailleurs');
+  await assert.rejects(two.vault.makeDir('ici'), refused);
+  await assert.rejects(two.vault.compact(), refused);
+  assert.deepEqual([...(await snapshot(await reopen(t, two.path))).keys()], ['ailleurs']);
+
+  // Replaced by an identical copy, as synchronisation tools do: our handle points to a file that is gone.
+  const three = await newVault(t);
+  await copyFile(three.path, `${three.path}.copy`);
+  await rename(`${three.path}.copy`, three.path);
+  await assert.rejects(three.vault.makeDir('d'), refused);
 });
 
 test('hostile indexes and headers are refused', () => {
