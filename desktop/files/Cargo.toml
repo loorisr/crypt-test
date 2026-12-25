@@ -1,0 +1,12 @@
+[package]
+name = "coffre-files"
+version = "0.1.0"
+edition = "2024"
+description = "Accès aux fichiers de l'application de bureau"
+publish = false
+
+[dependencies]
+same-file = "1.0.6"
+
+[dev-dependencies]
+serde_json = "1.0.157"

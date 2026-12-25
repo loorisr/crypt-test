@@ -2,10 +2,10 @@ import { looksLikeArchive, openArchive, type AskPassword } from '../archive/arch
 import { EditableVault, type NewFile } from '../core/editor.ts';
 import { VaultError } from '../core/errors.ts';
 import { checkName, cleanPath, isInside, join, nameOf, parentOf } from '../core/paths.ts';
-import { BlobSource, type Source } from '../core/source.ts';
+import { BlobSource, streamOf, type Source } from '../core/source.ts';
 import { Vault } from '../core/vault.ts';
 import { archiveCollection, vaultCollection, type Collection, type Item } from './collection.ts';
-import { desktop, storedFile, type OpenedFile } from './desktop.ts';
+import { desktop, storedFile, type OpenedFile, type Picked } from './desktop.ts';
 import { closeAllDialogs, confirm, form, isCancel, isWorking, menu, notify, withProgress } from './dialogs.ts';
 import { formatDate, formatSize, h, icon, plural } from './dom.ts';
 import { exportFile, exportFolder } from './export.ts';
@@ -52,15 +52,15 @@ function readable(error: Error): string {
   if (error.name === 'NotReadableError' || error.name === 'NotFoundError') {
     return 'Le fichier a été modifié, déplacé ou retiré depuis son ouverture. Ouvre-le à nouveau.';
   }
-  // Errors coming from the desktop process carry a technical prefix.
-  return error.message.replace(/^Error invoking remote method '[^']*': (\w*Error: )?/, '');
+  return error.message;
 }
 
-const pickFiles = (options: Partial<HTMLInputElement>): Promise<File[]> =>
+const pickFile = (): Promise<File | undefined> =>
   new Promise((resolve) => {
-    const input = h('input', { type: 'file', ...options });
-    input.onchange = () => resolve([...(input.files ?? [])]);
-    input.oncancel = () => resolve([]);
+    // No filter: phones grey out the types they do not know.
+    const input = h('input', { type: 'file' });
+    input.onchange = () => resolve(input.files?.[0]);
+    input.oncancel = () => resolve(undefined);
     input.click();
   });
 
@@ -68,18 +68,24 @@ const pickFiles = (options: Partial<HTMLInputElement>): Promise<File[]> =>
 
 const isVault = async (source: Source) => String.fromCharCode(...(await source.read(0, Math.min(6, source.size)))) === 'COFFRE';
 
-async function openFile(file: File): Promise<void> {
-  const source = new BlobSource(file);
-  if (await isVault(source)) {
-    const stored = await desktop?.dropped(file);
-    return unlock(stored ? { name: file.name, stored } : { name: file.name, blob: file });
-  }
-  if (!looksLikeArchive(file.name)) {
+async function openFile(name: string, source: Source, origin: () => Origin | Promise<Origin>): Promise<void> {
+  if (await isVault(source)) return unlock(await origin());
+  if (!looksLikeArchive(name)) {
     throw new VaultError('not-a-vault', 'Ce fichier n’est ni un coffre, ni une archive (ZIP, 7z, RAR, TAR…).');
   }
-  const collection = await openArchiveFrom(file.name, source);
+  const collection = await openArchiveFrom(name, source);
   reset();
   enter({ kind: 'folder', collection, dir: '' });
+}
+
+const openBlob = (file: File) => openFile(file.name, new BlobSource(file), () => ({ name: file.name, blob: file }));
+
+async function openPicked({ files: [file] }: Picked): Promise<void> {
+  if (!file) return;
+  await openFile(nameOf(file.path), desktop!.source(file), async () => {
+    const stored = await desktop!.vaultFrom(file);
+    return { name: stored.name, stored };
+  });
 }
 
 const askArchivePassword: AskPassword = (retry) =>
@@ -106,7 +112,7 @@ async function unlock(origin: Origin): Promise<void> {
       if (!('stored' in origin)) return Vault.open(new BlobSource(origin.blob), password!, kdf);
       origin.stored = await desktop!.reopen(origin.stored.id);
       try {
-        return await EditableVault.open(storedFile(desktop!, origin.stored), password!, kdf);
+        return await EditableVault.open(storedFile(origin.stored), password!, kdf);
       } catch (error) {
         await desktop!.close(origin.stored.id);
         throw error;
@@ -134,9 +140,9 @@ async function createVault(): Promise<EditableVault> {
     action: 'Choisir l’emplacement…',
     async submit({ password, again, compress }) {
       checkPassword(password!, again!);
-      const stored = await desktop!.pickNewVault('Mon coffre.coffre');
+      const stored = await desktop!.newVault('Mon coffre.coffre');
       if (!stored) throw new VaultError('aborted', 'Choisis où enregistrer le coffre.');
-      return { stored, vault: await EditableVault.create(storedFile(desktop!, stored), password!, { compress: compress === 'on' }, kdf) };
+      return { stored, vault: await EditableVault.create(storedFile(stored), password!, { compress: compress === 'on' }, kdf) };
     },
   });
   reset();
@@ -186,7 +192,6 @@ const checkIdle = () => {
   else if (Date.now() - lastActivity > LOCK_AFTER) lock();
 };
 setInterval(checkIdle, 5_000);
-desktop?.onLock(lock);
 
 // Phones keep a picture of the page for their list of open applications.
 const cover = (on: boolean) => document.documentElement.classList.toggle('covered', on);
@@ -250,16 +255,21 @@ async function addFiles(vault: EditableVault, files: NewFile[], total: number, d
   say(`${plural(added.length, 'fichier ajouté', 'fichiers ajoutés')}. ${done}`);
 }
 
-function addFromDisk(vault: EditableVault, dir: string, files: { file: File; path: string }[]): Promise<void> {
-  return addFiles(
-    vault,
-    files.flatMap(({ file, path }) => {
-      const clean = cleanPath(path);
-      return clean ? [{ path: join(dir, clean), mtime: file.lastModified, open: () => file.stream() }] : [];
-    }),
-    files.reduce((sum, { file }) => sum + file.size, 0),
-    'Les originaux sont toujours en clair sur l’ordinateur : supprime-les si tu n’en as plus besoin.',
-  );
+async function addFromDisk(vault: EditableVault, dir: string, { files, skipped }: Picked): Promise<void> {
+  const left = skipped ? `${plural(skipped, 'raccourci ou fichier spécial laissé de côté', 'raccourcis ou fichiers spéciaux laissés de côté')}. ` : '';
+  try {
+    await addFiles(
+      vault,
+      files.flatMap((file) => {
+        const clean = cleanPath(file.path);
+        return clean ? [{ path: join(dir, clean), mtime: file.mtime, open: () => streamOf(desktop!.source(file)) }] : [];
+      }),
+      files.reduce((sum, { size }) => sum + size, 0),
+      `${left}Les originaux sont toujours en clair sur l’ordinateur : supprime-les si tu n’en as plus besoin.`,
+    );
+  } finally {
+    await desktop!.forget(files);
+  }
 }
 
 async function importArchive(archive: Collection, vault: EditableVault, dir: string): Promise<void> {
@@ -270,26 +280,6 @@ async function importArchive(archive: Collection, vault: EditableVault, dir: str
     items.reduce((sum, i) => sum + (i.size ?? 0), 0),
     'L’archive d’origine n’a pas été modifiée.',
   );
-}
-
-async function droppedFiles(data: DataTransfer): Promise<{ file: File; path: string }[]> {
-  const out: { file: File; path: string }[] = [];
-  const visit = async (entry: FileSystemEntry): Promise<void> => {
-    if (entry.isFile) {
-      const file = await new Promise<File>((ok, ko) => (entry as FileSystemFileEntry).file(ok, ko));
-      out.push({ file, path: entry.fullPath });
-      return;
-    }
-    const reader = (entry as FileSystemDirectoryEntry).createReader();
-    for (;;) {
-      // Returns the content in several batches.
-      const batch = await new Promise<FileSystemEntry[]>((ok, ko) => reader.readEntries(ok, ko));
-      if (batch.length === 0) return;
-      for (const e of batch) await visit(e);
-    }
-  };
-  for (const entry of [...data.items].map((i) => i.webkitGetAsEntry())) if (entry) await visit(entry);
-  return out;
 }
 
 const renameItem = (vault: EditableVault, item: Item) =>
@@ -374,23 +364,18 @@ function home(): HTMLElement {
       button('Déverrouiller', 'lock', () => unlock(origin), 'primary'),
     );
   }
-  const openAny = async (accept: string) => {
-    const [file] = await pickFiles({ accept });
-    if (file) await openFile(file);
-  };
   if (desktop) {
     box.append(
-      button('Ouvrir un coffre', 'folder', async () => {
-        const stored = await desktop!.pickVault();
-        if (stored) await unlock({ name: stored.name, stored });
-      }, origin ? '' : 'primary'),
+      button('Ouvrir un coffre', 'folder', async () => openPicked(await desktop!.pick('vault')), origin ? '' : 'primary'),
       button('Créer un coffre', 'plus', createVault),
-      button('Ouvrir une archive', 'archive', () => openAny('.zip,.7z,.rar,.tar,.tgz,.gz,.bz2,.xz,.cab,.iso')),
+      button('Ouvrir une archive', 'archive', async () => openPicked(await desktop!.pick('archive'))),
     );
   } else {
     box.append(
-      // No filter: phones grey out the types they do not know.
-      button('Ouvrir un coffre ou une archive', 'folder', () => openAny(''), origin ? '' : 'primary'),
+      button('Ouvrir un coffre ou une archive', 'folder', async () => {
+        const file = await pickFile();
+        if (file) await openBlob(file);
+      }, origin ? '' : 'primary'),
       h('p', { className: 'note' }, 'Le fichier reste sur cet appareil et s’ouvre en mémoire. Pour créer ou modifier un coffre, utilise l’application Windows ou Linux.'),
     );
   }
@@ -412,8 +397,8 @@ function folder({ collection, dir }: Extract<Screen, { kind: 'folder' }>): HTMLE
 
   const addMenu = () =>
     menu('Ajouter', [
-      { label: 'Des fichiers', icon: 'file', run: async () => addFromDisk(vault!, dir, (await pickFiles({ multiple: true })).map((file) => ({ file, path: file.name }))) },
-      { label: 'Un dossier', icon: 'folder', run: async () => addFromDisk(vault!, dir, (await pickFiles({ webkitdirectory: true })).map((file) => ({ file, path: file.webkitRelativePath }))) },
+      { label: 'Des fichiers', icon: 'file', run: async () => addFromDisk(vault!, dir, await desktop!.pick('files')) },
+      { label: 'Un dossier', icon: 'folder', run: async () => addFromDisk(vault!, dir, await desktop!.pick('folder')) },
       {
         label: 'Un nouveau dossier vide', icon: 'plus',
         run: async () => {
@@ -586,34 +571,34 @@ addEventListener('keydown', (e) => {
 addEventListener('dragover', (e) => e.preventDefault());
 addEventListener('drop', (e) => {
   e.preventDefault();
-  if (!e.dataTransfer?.files.length || document.querySelector('dialog[open]')) return;
-  const data = e.dataTransfer;
-  const [first] = data.files;
-  const screen = screens.at(-1);
-  void attempt(async () => {
-    if (screen?.kind === 'folder' && screen.collection.editable) {
-      await addFromDisk(screen.collection.editable, screen.dir, await droppedFiles(data));
-    } else if (!screen) {
-      await openFile(first!);
-    }
-  });
+  const file = e.dataTransfer?.files[0];
+  // The desktop application receives the files itself.
+  if (file && !desktop && screens.length === 0 && !document.querySelector('dialog[open]')) void attempt(() => openBlob(file));
 });
 
-// ─── Start ──────────────────────────────────────────────────────────────────
+function dropped(picked: Picked): void {
+  const screen = screens.at(-1);
+  if (!document.querySelector('dialog[open]')) {
+    if (!screen) return void attempt(() => openPicked(picked));
+    const vault = screen.kind === 'folder' && screen.collection.editable;
+    if (vault) return void attempt(() => addFromDisk(vault, screen.dir, picked));
+  }
+  void desktop!.forget(picked.files);
+}
 
-const openLaunched = () =>
-  attempt(async () => {
-    const stored = await desktop!.launched();
-    if (stored && !isWorking()) await unlock({ name: stored.name, stored });
-  });
+// ─── Start ──────────────────────────────────────────────────────────────────
 
 if (!globalThis.crypto?.subtle) {
   root.replaceChildren(h('main', { className: 'home' }, h('p', null, 'Cette page doit être ouverte en HTTPS : sans cela, le navigateur bloque le chiffrement.')));
 } else {
   render();
   if (desktop) {
-    desktop.onLaunched(() => void openLaunched());
-    void openLaunched();
+    desktop.watch({ lock, drop: dropped });
+    void attempt(async () => openPicked(await desktop!.launched()));
+    // The menu of the web engine offers to save or print what is on screen, in clear.
+    addEventListener('contextmenu', (e) => {
+      if (!(e.target instanceof HTMLInputElement)) e.preventDefault();
+    });
   } else if (import.meta.env.PROD) {
     void navigator.serviceWorker?.register('sw.js');
   }

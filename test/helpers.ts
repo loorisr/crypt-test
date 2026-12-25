@@ -3,12 +3,12 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { TestContext } from 'node:test';
-import { DiskFile } from '../desktop/files.ts';
 import { EditableVault, type NewFile } from '../src/core/editor.ts';
 import type { Kdf } from '../src/core/kdf.ts';
 import { readAll, type Bytes } from '../src/core/source.ts';
 import { StoredFile } from '../src/core/storage.ts';
 import type { Vault } from '../src/core/vault.ts';
+import { DiskFile } from './disk.ts';
 
 /** Instant stand-in for Argon2id, which has its own test. */
 export const fastKdf: Kdf = async (password, { salt }) =>
@@ -42,7 +42,7 @@ export async function tempDir(t: TestContext): Promise<string> {
 
 export async function newVault(t: TestContext, options = { compress: false }) {
   const path = join(await tempDir(t), 'test.coffre');
-  const disk = DiskFile.create(path);
+  const disk = await DiskFile.create(path);
   t.after(() => disk.close());
   const vault = await EditableVault.create(new StoredFile(disk, 0), PASSWORD, options, fastKdf);
   return { path, vault };

@@ -8,6 +8,12 @@ for (const file of ['wasm/openjpeg.wasm', 'wasm/jbig2.wasm', 'wasm/qcms_bg.wasm'
   cpSync(`node_modules/pdfjs-dist/${file}`, `public/pdfjs/${file}`, { recursive: true });
 }
 
+/** The page reaches the desktop application through an address of its own. */
+const talkToTauri = (): Plugin => ({
+  name: 'talk-to-tauri',
+  transformIndexHtml: (html) => html.replace("connect-src 'self'", "connect-src 'self' ipc: http://ipc.localhost"),
+});
+
 /** Writes the service worker with the list of the files that were built. */
 const offline = (): Plugin => ({
   name: 'offline',
@@ -26,10 +32,12 @@ const offline = (): Plugin => ({
   },
 });
 
-export default defineConfig({
+// "desktop" builds the page of the desktop application, any other mode the web page.
+export default defineConfig(({ mode }) => ({
   base: './',
   // assetsInlineLimit: the security policy refuses inlined scripts and workers.
   build: {
+    outDir: mode === 'desktop' ? 'dist-desktop' : 'dist',
     target: 'es2023',
     assetsInlineLimit: 0,
     modulePreload: { polyfill: false },
@@ -41,5 +49,5 @@ export default defineConfig({
     },
   },
   worker: { format: 'es' },
-  plugins: [offline()],
-});
+  plugins: [mode === 'desktop' ? talkToTauri() : offline()],
+}));

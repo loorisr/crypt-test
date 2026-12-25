@@ -1,0 +1,35 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "Coffre",
+  "version": "../package.json",
+  "identifier": "local.coffre",
+  "build": {
+    "frontendDist": "../dist-desktop",
+    "beforeBuildCommand": "npm run build:desktop",
+    "removeUnusedCommands": true
+  },
+  "app": {
+    "windows": [],
+    "security": { "csp": null, "capabilities": [] }
+  },
+  "bundle": {
+    "active": true,
+    "targets": ["deb", "nsis"],
+    "publisher": "Coffre",
+    "category": "Utility",
+    "shortDescription": "Coffre de fichiers chiffré",
+    "longDescription": "Range des fichiers dans un coffre chiffré, et les ouvre sans jamais les écrire en clair sur le disque.",
+    "icon": ["icons/32x32.png", "icons/128x128.png", "icons/128x128@2x.png", "icons/icon.ico"],
+    "fileAssociations": [{ "ext": ["coffre"], "name": "Coffre chiffré", "description": "Coffre chiffré", "mimeType": "application/x-coffre", "role": "Editor" }],
+    "linux": {
+      "deb": {
+        "section": "utils",
+        "recommends": ["gstreamer1.0-plugins-good", "gstreamer1.0-libav"],
+        "files": { "/usr/share/mime/packages/coffre.xml": "coffre.mime.xml" }
+      }
+    },
+    "windows": {
+      "nsis": { "installMode": "currentUser", "languages": ["French"], "minimumWebview2Version": "110.0.1587.40" }
+    }
+  }
+}

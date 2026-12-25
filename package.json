@@ -5,6 +5,7 @@
   "type": "module",
   "description": "Coffre de fichiers chiffré : lecture dans le navigateur, écriture dans l'application de bureau",
   "dependencies": {
+    "@tauri-apps/api": "2.13.0",
     "@zip.js/zip.js": "2.28.2",
     "7z-wasm": "1.2.0",
     "hash-wasm": "4.13.0",
@@ -12,94 +13,23 @@
     "pdfjs-dist": "6.5.438"
   },
   "devDependencies": {
+    "@tauri-apps/cli": "2.13.1",
     "@types/node": "26.6.12",
-    "electron": "45.8.2",
-    "electron-builder": "26.18.0",
     "typescript": "7.1.2",
     "vite": "8.4.6"
   },
   "scripts": {
+    "pretest": "cargo build -q --manifest-path desktop/Cargo.toml -p coffre-files --example serve",
     "test": "node --test 'test/*.test.ts'",
     "check": "tsc -p .",
-    "build": "vite build && vite build --config vite.desktop.config.ts",
+    "build": "vite build",
+    "build:desktop": "vite build --mode desktop",
     "dev": "vite",
     "preview": "vite preview",
-    "start": "npm run build && electron .",
-    "pack:linux": "npm run build && electron-builder --linux",
-    "pack:win": "npm run build && electron-builder --win"
+    "start": "npm run build:desktop && cargo run --release --manifest-path desktop/Cargo.toml --features tauri/custom-protocol",
+    "pack": "tauri build"
   },
-  "main": "dist-desktop/main.cjs",
-  "author": "Coffre",
-  "build": {
-    "appId": "local.coffre",
-    "productName": "Coffre",
-    "electronVersion": "45.8.2",
-    "directories": {
-      "output": "release"
-    },
-    "files": [
-      "dist/**",
-      "dist-desktop/**",
-      "package.json",
-      "!node_modules/**"
-    ],
-    "npmRebuild": false,
-    "publish": null,
-    "electronLanguages": [
-      "fr",
-      "en-US"
-    ],
-    "fileAssociations": [
-      {
-        "ext": "coffre",
-        "name": "Coffre chiffré",
-        "description": "Coffre chiffré",
-        "role": "Editor",
-        "mimeType": "application/x-coffre"
-      }
-    ],
-    "electronFuses": {
-      "runAsNode": false,
-      "enableNodeOptionsEnvironmentVariable": false,
-      "enableNodeCliInspectArguments": false,
-      "enableEmbeddedAsarIntegrityValidation": true,
-      "onlyLoadAppFromAsar": true
-    },
-    "linux": {
-      "target": [
-        "AppImage"
-      ],
-      "category": "Utility",
-      "icon": "public/icon-512.png",
-      "artifactName": "Coffre-${version}-linux.${ext}",
-      "syncDesktopName": true
-    },
-    "win": {
-      "target": [
-        "nsis",
-        "zip"
-      ],
-      "icon": "public/icon-512.png",
-      "artifactName": "Coffre-${version}-windows.${ext}"
-    },
-    "nsis": {
-      "oneClick": false,
-      "perMachine": false,
-      "artifactName": "Coffre-${version}-installation.${ext}"
-    }
-  },
-  "desktopName": "coffre.desktop",
   "engines": {
     "node": ">=22.18"
-  },
-  "overrides": {
-    "app-builder-lib": {
-      "minimatch": "11.0.23",
-      "semver": "7.8.6"
-    },
-    "@electron/universal": {
-      "minimatch": "11.0.23"
-    },
-    "tar": "8.2.1"
   }
 }

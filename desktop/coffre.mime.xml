@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<mime-info xmlns="http://www.freedesktop.org/standards/shared-mime-info">
+  <mime-type type="application/x-coffre">
+    <comment>Encrypted vault</comment>
+    <comment xml:lang="fr">Coffre chiffré</comment>
+    <magic><match type="string" offset="0" value="COFFRE"/></magic>
+    <glob pattern="*.coffre"/>
+  </mime-type>
+</mime-info>

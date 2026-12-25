@@ -1,39 +1,67 @@
 // Looks for decrypted data left on the disk.
 //
-//   node e2e/leak.mjs desktop|web|control <folder of samples>
+//   node e2e/leak.mjs desktop|web|control [folder of samples]
 //
-// Puts the samples in a vault, opens every one of them in the real application, then searches every file written
-// on the disk since the start (and the deleted files still held open) for pieces of the samples.
-// "control" shows the samples the ordinary way, in a normal web page: the search must find them.
-// Linux only. Needs Playwright (and xvfb-run without a screen); run "npm run build" first.
-import { execFileSync } from 'node:child_process';
+// Puts the samples in a vault, opens every one of them in the real application, then searches the files written on
+// the disk since the start for pieces of the samples. "control" shows the samples the ordinary way, in a normal web
+// page: the search must find them.
+//
+// desktop  Linux and Windows. See app.mjs for the build it needs.
+// web      Linux, with Playwright. Run "npm run build" first.
+// control  Linux and Windows, with an installed Chrome or Edge (or BROWSER=path).
+import { execFileSync, spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
-import { closeSync, mkdirSync, mkdtempSync, openSync, readFileSync, readSync, readdirSync, readlinkSync, rmSync, writeFileSync } from 'node:fs';
+import { closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, readSync, readdirSync, readlinkSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { createRequire } from 'node:module';
-import { tmpdir } from 'node:os';
+import { homedir, tmpdir } from 'node:os';
 import { extname, join, resolve } from 'node:path';
-import { DiskFile } from '../desktop/files.ts';
+import { crc32, deflateSync } from 'node:zlib';
 import { EditableVault } from '../src/core/editor.ts';
 import { deriveRoot } from '../src/core/kdf.ts';
 import { StoredFile } from '../src/core/storage.ts';
+import { DiskFile } from '../test/disk.ts';
+import { sleep, start } from './app.mjs';
 
-const { _electron, chromium } = createRequire(import.meta.url)('playwright');
-const [mode, samplesDir] = process.argv.slice(2);
+const [mode, samplesDir = join(import.meta.dirname, 'samples')] = process.argv.slice(2);
+if (!['desktop', 'web', 'control'].includes(mode)) throw new Error('desktop, web or control?');
+const windows = process.platform === 'win32';
 const root = resolve(import.meta.dirname, '..');
 const work = mkdtempSync(join(tmpdir(), 'leak-'));
 const home = join(work, 'home');
 const temp = join(work, 'tmp');
 mkdirSync(home);
 mkdirSync(temp);
+
 const password = randomBytes(16).toString('hex');
 // Every run uses names and a text of its own.
 const secret = `SECRET${randomBytes(8).toString('hex')}`;
+
+// ─── Samples ────────────────────────────────────────────────────────────────
+
+/** Web engines treat what is large differently. */
+function largePicture() {
+  const side = 1400;
+  const rows = Buffer.concat(Array.from({ length: side }, () => Buffer.concat([Buffer.of(0), randomBytes(side * 3)])));
+  const chunk = (type, data) => {
+    const body = Buffer.concat([Buffer.from(type), data]);
+    const [length, sum] = [Buffer.alloc(4), Buffer.alloc(4)];
+    length.writeUInt32BE(data.length);
+    sum.writeUInt32BE(crc32(body));
+    return Buffer.concat([length, body, sum]);
+  };
+  const head = Buffer.alloc(13);
+  head.writeUInt32BE(side, 0);
+  head.writeUInt32BE(side, 4);
+  head.set([8, 2], 8);
+  return Buffer.concat([Buffer.from('\x89PNG\r\n\x1a\n', 'latin1'), chunk('IHDR', head), chunk('IDAT', deflateSync(rows, { level: 1 })), chunk('IEND', Buffer.alloc(0))]);
+}
 
 const samples = readdirSync(samplesDir, { recursive: true, withFileTypes: true })
   .filter((f) => f.isFile())
   .map((f) => ({ name: `${secret}-${f.name}`, data: readFileSync(join(f.parentPath, f.name)) }))
   .filter((s) => s.data.length > 0);
+samples.push({ name: `${secret}-large.png`, data: largePicture() });
 samples.push({ name: `${secret}.txt`, data: Buffer.from(`Texte à ne pas retrouver : ${secret}\n`.repeat(200)) });
 
 /** Pieces of 48 bytes, as they are and as they would be in base64. */
@@ -53,21 +81,26 @@ for (const { name, data } of samples) {
   }
 }
 
-const stamp = join(work, 'stamp');
 const vaultPath = join(work, 'test.coffre');
-const vault = await EditableVault.create(new StoredFile(DiskFile.create(vaultPath), 0), password, { compress: false }, deriveRoot);
+const disk = await DiskFile.create(vaultPath);
+const vault = await EditableVault.create(new StoredFile(disk, 0), password, { compress: false }, deriveRoot);
 await vault.add(samples.map(({ name, data }) => ({ path: name, mtime: 0, open: () => new Blob([data]).stream() })));
-writeFileSync(stamp, '');
+await disk.close();
+const since = Date.now() - 2000; // some disks only keep even seconds
+
+// ─── Search ─────────────────────────────────────────────────────────────────
 
 const OVERLAP = 256;
+const buffer = Buffer.alloc(8 * 1024 * 1024 + OVERLAP);
+
+/** Returns how many bytes were searched, or -1. */
 function search(path, label, found) {
   let fd;
   try {
     fd = openSync(path, 'r');
   } catch {
-    return 0;
+    return -1;
   }
-  const buffer = Buffer.alloc(8 * 1024 * 1024 + OVERLAP);
   let total = 0;
   try {
     for (let kept = 0; ; ) {
@@ -80,47 +113,89 @@ function search(path, label, found) {
       block.copy(buffer, 0, block.length - kept);
     }
   } catch {
-    // vanished or unreadable
+    total = -1;
   }
   closeSync(fd);
   return total;
 }
 
 /** Several runs can go on at the same time. */
-const otherRun = (path) => path.includes('/leak-') && !path.startsWith(work);
+const otherRun = (path) => /[\\/]leak-/.test(path) && !path.startsWith(work);
 
-function scan(when) {
-  const found = new Set();
-  const list = execFileSync('find', ['/', '-xdev', '(', '-path', '/proc', '-o', '-path', '/sys', '-o', '-path', '/dev', ')', '-prune', '-o', '-type', 'f', '-newer', stamp, '-print0'], { maxBuffer: 1e9 });
-  let bytes = 0;
-  const files = list.toString().split('\0').filter((f) => f && f !== vaultPath && !otherRun(f));
-  for (const file of files) bytes += search(file, file.replace(work, ''), found);
-  let deleted = 0;
+/** Where programs write on Windows: the whole profile, what is common to all users, and the temporary folders. */
+const PLACES = windows ? [...new Set([homedir(), work, process.env.ProgramData, join(process.env.SystemRoot, 'Temp'), join(process.env.SystemRoot, 'Prefetch')])] : [];
+
+function* recentOnWindows(dir) {
+  let content = [];
+  try {
+    content = readdirSync(dir, { withFileTypes: true });
+  } catch {}
+  for (const entry of content) {
+    const path = join(dir, entry.name);
+    if (entry.isDirectory()) yield* recentOnWindows(path);
+    else if (entry.isFile()) {
+      try {
+        // An open file keeps its former date for a while: the folder of the web engine is searched entirely.
+        const { mtimeMs, ctimeMs, birthtimeMs } = statSync(path);
+        if (Math.max(mtimeMs, ctimeMs, birthtimeMs) >= since || /EBWebView|leak-/.test(path)) yield path;
+      } catch {}
+    }
+  }
+}
+
+function recent() {
+  if (windows) return [...new Set(PLACES.flatMap((place) => [...recentOnWindows(place)]))];
+  const skipped = ['/proc', '/sys', '/dev'].flatMap((p, i) => (i ? ['-o', '-path', p] : ['-path', p]));
+  const list = execFileSync('find', ['/', '-xdev', '(', ...skipped, ')', '-prune', '-o', '-type', 'f', '-newermt', `@${since / 1000}`, '-print0'], { maxBuffer: 1e9 });
+  return list.toString().split('\0').filter(Boolean);
+}
+
+/** Deleted files that a program still holds. Windows cannot hide them: they stay in their folder until closed. */
+function* deleted() {
+  if (windows) return;
   for (const pid of readdirSync('/proc').filter((p) => /^\d+$/.test(p) && Number(p) !== process.pid)) {
     let fds = [];
     try {
       fds = readdirSync(`/proc/${pid}/fd`);
-    } catch {
-      continue;
-    }
+    } catch {}
     for (const fd of fds) {
       try {
         const target = readlinkSync(`/proc/${pid}/fd/${fd}`);
         // memfd and /dev/shm are memory, not disk.
-        if (!target.endsWith(' (deleted)') || /^\/(memfd:|dev\/shm)/.test(target) || otherRun(target)) continue;
-        deleted++;
-        bytes += search(`/proc/${pid}/fd/${fd}`, `deleted ${target}`, found);
+        if (target.endsWith(' (deleted)') && !/^\/(memfd:|dev\/shm)/.test(target) && !otherRun(target)) yield [`/proc/${pid}/fd/${fd}`, target];
       } catch {
         // closed meanwhile
       }
     }
   }
-  console.log(`${when}: ${files.length} files and ${deleted} deleted ones searched (${(bytes / 1e6).toFixed(1)} MB), ${needles.length} patterns, ${found.size} found`);
+}
+
+const unread = new Set();
+function scan(when) {
+  const found = new Set();
+  let [files, held, bytes] = [0, 0, 0];
+  unread.clear();
+  for (const path of recent()) {
+    if (path === vaultPath || path.startsWith(resolve(samplesDir)) || otherRun(path)) continue;
+    const label = path.replace(work, '');
+    if (path.includes(secret)) found.add(`${label}: file name`);
+    const n = search(path, label, found);
+    if (n < 0) unread.add(label);
+    else [files, bytes] = [files + 1, bytes + n];
+  }
+  for (const [path, target] of deleted()) {
+    held++;
+    bytes += Math.max(0, search(path, `deleted ${target}`, found));
+  }
+  console.log(`${when}: ${files} files and ${held} deleted ones searched (${(bytes / 1e6).toFixed(1)} MB), ${unread.size} unreadable, ${needles.length} patterns, ${found.size} found`);
   return found;
 }
 
-const env = { ...process.env, HOME: home, XDG_CONFIG_HOME: join(home, '.config'), XDG_CACHE_HOME: join(home, '.cache'), TMPDIR: temp, LANG: 'C.UTF-8', LC_ALL: 'C.UTF-8' };
-const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.mjs': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.wasm': 'application/wasm', '.webmanifest': 'application/manifest+json', '.mp4': 'video/mp4', '.webm': 'video/webm', '.mp3': 'audio/mpeg', '.jpg': 'image/jpeg', '.png': 'image/png' };
+// ─── Showing the samples ────────────────────────────────────────────────────
+
+const env = { ...process.env, HOME: home, XDG_CONFIG_HOME: join(home, '.config'), XDG_CACHE_HOME: join(home, '.cache'), XDG_DATA_HOME: join(home, '.local/share'), TMPDIR: temp, TEMP: temp, TMP: temp };
+if (!windows) Object.assign(env, { LANG: 'C.UTF-8', LC_ALL: 'C.UTF-8' });
+const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.wasm': 'application/wasm', '.webmanifest': 'application/manifest+json', '.mp4': 'video/mp4', '.webm': 'video/webm', '.mp3': 'audio/mpeg', '.jpg': 'image/jpeg', '.png': 'image/png' };
 
 const server = createServer((req, res) => {
   const asked = decodeURIComponent(new URL(req.url, 'http://x').pathname);
@@ -143,82 +218,110 @@ const server = createServer((req, res) => {
 await new Promise((ok) => server.listen(0, '127.0.0.1', ok));
 const url = `http://localhost:${server.address().port}`;
 
-let app, page;
+/** What there is on the screen after opening a sample; null while it is loading. Runs in the page. */
+const state = () => {
+  const cancel = [...document.querySelectorAll('dialog button')].find((b) => b.textContent === 'Annuler');
+  if (document.querySelector('dialog input')) {
+    cancel.click();
+    return 'password asked';
+  }
+  if (document.querySelector('header nav button')) return 'archive opened';
+  const stage = document.querySelector('.stage');
+  const media = stage?.querySelector('video, audio');
+  if (media) return media.currentTime > 1 ? 'plays' : null;
+  const alert = stage?.querySelector('[role=alert]');
+  if (alert) return `not shown: ${alert.innerText.split('\n')[0]}`;
+  return stage?.querySelector('img, pre, canvas') ? 'shown' : null;
+};
+
+/** Opens every sample. `ui` hides the difference between Playwright and app.mjs. */
+async function openAll(ui) {
+  let shown = 0;
+  await ui.fill('Mot de passe', password);
+  await ui.click('Déverrouiller');
+  for (const { name } of samples) {
+    await ui.enter(name);
+    const result = await ui.until(`the display of ${name.replace(secret, 'SECRET')}`, state);
+    console.log(`   ${name.replace(secret, 'SECRET').padEnd(26)} ${result}`);
+    if (!result.startsWith('not shown')) shown++;
+    await sleep(150);
+    if (result !== 'password asked') {
+      await ui.click('Retour');
+      await ui.until('the list', (n) => [...document.querySelectorAll('.folder .name')].some((e) => e.textContent === n), name);
+    }
+  }
+  console.log(`${shown}/${samples.length} samples displayed or opened`);
+}
+
+let stop;
 if (mode === 'desktop') {
-  app = await _electron.launch({ executablePath: join(root, 'node_modules/electron/dist/electron'), args: ['--no-sandbox', root, vaultPath], env });
-  page = await app.firstWindow();
-} else {
+  const app = await start([vaultPath], env);
+  await openAll(app);
+  // Adding must not leave a copy either.
+  const original = join(work, `${secret}-added.txt`);
+  writeFileSync(original, `${secret} added\n`.repeat(100_000));
+  await app.click('Ajouter');
+  app.choose(original);
+  await app.click('Des fichiers');
+  await app.see('1 fichier ajouté');
+  rmSync(original);
+  stop = async () => {
+    await app.click('Verrouiller');
+    await app.see('est verrouillé');
+    await app.close();
+  };
+} else if (mode === 'web') {
+  const { chromium } = createRequire(import.meta.url)('playwright');
   // An ordinary profile, kept on the disk: the least favourable case.
-  app = await chromium.launchPersistentContext(join(home, 'profile'), {
+  const context = await chromium.launchPersistentContext(join(home, 'profile'), {
     headless: false,
     env,
     viewport: { width: 1000, height: 700 },
     // Playwright moves the shared memory to /tmp for the sake of small containers. Real browsers do not.
     ignoreDefaultArgs: ['--disable-dev-shm-usage'],
   });
-  page = app.pages()[0];
-  await page.goto(mode === 'control' ? `${url}/control` : url);
-}
-page.setDefaultTimeout(10_000);
-
-let shown = 0;
-if (mode === 'control') {
-  await page.waitForTimeout(4000);
+  const page = context.pages()[0];
+  page.setDefaultTimeout(15_000);
+  await page.goto(url);
+  const chooser = page.waitForEvent('filechooser');
+  await page.getByRole('button', { name: 'Ouvrir un coffre ou une archive' }).click();
+  await (await chooser).setFiles(vaultPath);
+  await openAll({
+    fill: (label, value) => page.getByLabel(label).fill(value),
+    click: (name) => page.getByRole('button', { name, exact: true }).last().click(),
+    enter: (name) => page.locator('.folder .open', { has: page.getByText(name, { exact: true }) }).click(),
+    until: async (_what, script, value) => (await page.waitForFunction(script, value)).jsonValue(),
+  });
+  stop = async () => {
+    await page.getByRole('button', { name: 'Verrouiller' }).click();
+    await context.close();
+  };
 } else {
-  if (mode === 'web') {
-    const chooser = page.waitForEvent('filechooser');
-    await page.getByRole('button', { name: 'Ouvrir un coffre ou une archive' }).click();
-    await (await chooser).setFiles(vaultPath);
-  }
-  await page.getByLabel('Mot de passe').fill(password);
-  await page.getByRole('button', { name: 'Déverrouiller' }).last().click();
-  await page.locator('.folder li').first().waitFor();
-  for (const { name } of samples) {
-    await page.locator('.folder .open', { has: page.getByText(name, { exact: true }) }).click();
-    const archive = /\.(zip|7z|gz)$/.test(name);
-    if (!archive) {
-      await page.waitForFunction(() => {
-        const s = document.querySelector('.stage');
-        const m = s?.querySelector('video, audio');
-        return s && (m ? m.currentTime > 1 : s.querySelector('img, pre, canvas, [role=alert]'));
-      });
-      if (!(await page.locator('.stage [role=alert]').count())) shown++;
-      await page.waitForTimeout(150);
-    } else {
-      await page.waitForFunction(() => document.querySelector('header nav button') || document.querySelector('dialog input'));
-      if (await page.locator('dialog input').count()) {
-        await page.getByRole('button', { name: 'Annuler' }).click();
-        continue;
-      }
-      shown++;
-    }
-    await page.getByRole('button', { name: 'Retour' }).click();
-    await page.locator('.folder .open', { has: page.getByText(name, { exact: true }) }).waitFor();
-  }
-  console.log(`${shown}/${samples.length} samples displayed or opened`);
-  if (mode === 'desktop') {
-    // Adding must not leave a copy either.
-    const original = join(work, `${secret}-added.txt`);
-    writeFileSync(original, `${secret} added\n`.repeat(100_000));
-    const chooser = page.waitForEvent('filechooser');
-    await page.getByRole('button', { name: 'Ajouter', exact: true }).click();
-    await page.getByRole('button', { name: 'Des fichiers' }).click();
-    await (await chooser).setFiles(original);
-    await page.getByText('1 fichier ajouté').waitFor();
-    rmSync(original);
-  }
-  // Chromium moves what has not been used for a while to the disk.
-  await page.waitForTimeout(40_000);
+  const known = windows
+    ? [process.env['ProgramFiles(x86)'], process.env.ProgramFiles].map((p) => join(p, 'Microsoft/Edge/Application/msedge.exe'))
+    : ['/opt/pw-browsers/chromium', '/usr/bin/google-chrome', '/usr/bin/chromium'];
+  const browser = process.env.BROWSER ?? known.find((p) => existsSync(p));
+  const child = spawn(browser, [`--user-data-dir=${join(home, 'profile')}`, '--no-first-run', ...(windows ? [] : ['--no-sandbox']), `${url}/control`], { env, stdio: 'ignore' });
+  await sleep(8000);
+  stop = async () => {
+    if (windows) execFileSync('taskkill', ['/PID', String(child.pid), '/T', '/F']);
+    else child.kill();
+  };
 }
 
+// Chromium moves what has not been used for a while to the disk.
+if (mode !== 'control') await sleep(40_000);
 const found = scan('while open');
-if (mode !== 'control') await page.getByRole('button', { name: 'Verrouiller' }).click();
-await app.close();
+await stop();
+await sleep(1500);
 for (const f of scan('after closing')) found.add(f);
+// The logs of the system itself can stay locked; nothing of ours may.
+const ours = [...unread].filter((f) => /EBWebView|local\.coffre|^[\\/](home|tmp)/.test(f));
+if (ours.length) console.log('UNREADABLE', ours);
 server.close();
-rmSync(work, { recursive: true, force: true });
+rmSync(work, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
 
 for (const f of [...found].slice(0, 15)) console.log('  ', f.replaceAll(secret, 'SECRET'));
-const expected = mode === 'control' ? found.size > 0 : found.size === 0;
+const expected = mode === 'control' ? found.size > 0 : found.size === 0 && ours.length === 0;
 console.log(expected ? 'OK' : 'FAILED');
 process.exit(expected ? 0 : 1);
