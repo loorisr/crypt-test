@@ -20,6 +20,73 @@
   },
   "scripts": {
     "test": "node --test 'test/*.test.ts'",
-    "check": "tsc -p ."
+    "check": "tsc -p .",
+    "build": "vite build && vite build --config vite.desktop.config.ts",
+    "dev": "vite",
+    "preview": "vite preview",
+    "start": "npm run build && electron .",
+    "pack:linux": "npm run build && electron-builder --linux",
+    "pack:win": "npm run build && electron-builder --win"
+  },
+  "main": "dist-desktop/main.cjs",
+  "author": "Coffre",
+  "build": {
+    "appId": "local.coffre",
+    "productName": "Coffre",
+    "electronVersion": "45.8.2",
+    "directories": {
+      "output": "release"
+    },
+    "files": [
+      "dist/**",
+      "dist-desktop/**",
+      "package.json",
+      "!node_modules/**"
+    ],
+    "npmRebuild": false,
+    "publish": null,
+    "electronLanguages": [
+      "fr",
+      "en-US"
+    ],
+    "fileAssociations": [
+      {
+        "ext": "coffre",
+        "name": "Coffre chiffré",
+        "description": "Coffre chiffré",
+        "role": "Editor",
+        "mimeType": "application/x-coffre"
+      }
+    ],
+    "electronFuses": {
+      "runAsNode": false,
+      "enableNodeOptionsEnvironmentVariable": false,
+      "enableNodeCliInspectArguments": false,
+      "enableEmbeddedAsarIntegrityValidation": true,
+      "onlyLoadAppFromAsar": true
+    },
+    "linux": {
+      "target": [
+        "AppImage"
+      ],
+      "category": "Utility",
+      "icon": "public/icon-512.png",
+      "artifactName": "Coffre-${version}-linux.${ext}"
+    },
+    "win": {
+      "target": [
+        "nsis",
+        "portable"
+      ],
+      "icon": "public/icon-512.png"
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "artifactName": "Coffre-${version}-installation.${ext}"
+    },
+    "portable": {
+      "artifactName": "Coffre-${version}-portable.${ext}"
+    }
   }
 }

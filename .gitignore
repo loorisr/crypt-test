@@ -3,3 +3,4 @@ dist/
 dist-desktop/
 release/
 *.log
+public/pdfjs/

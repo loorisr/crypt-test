@@ -163,6 +163,12 @@ export class Vault {
     return new VaultFileSource(this.file, entry);
   }
 
+  /** Forgets the keys. The object cannot be used afterwards. */
+  close(): void {
+    for (const e of this.entries()) if (e.kind === 'file') e.key.fill(0);
+    this.state = { ...this.state, index: { ...this.state.index, entries: new Map() } };
+  }
+
   /** Bytes of the container used by current files. */
   protected liveSize(): number {
     return this.entries().reduce((sum, e) => sum + (e.kind === 'file' ? storedSize(e) : 0), 0);
