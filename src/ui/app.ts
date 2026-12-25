@@ -5,18 +5,21 @@ import { checkName, cleanPath, isInside, join, nameOf, parentOf } from '../core/
 import { BlobSource, streamOf, type Source } from '../core/source.ts';
 import { Vault } from '../core/vault.ts';
 import { archiveCollection, vaultCollection, type Collection, type Item } from './collection.ts';
+import { createInBrowser } from './create.ts';
 import { desktop, storedFile, type OpenedFile, type Picked } from './desktop.ts';
 import { closeAllDialogs, confirm, form, isCancel, isWorking, menu, notify, withProgress } from './dialogs.ts';
 import { formatDate, formatSize, h, icon, plural } from './dom.ts';
-import { exportFile, exportFolder } from './export.ts';
+import { exportFile, exportFolder, saveFile } from './export.ts';
 import { kdf } from './kdf.ts';
+import { WARNING, checkPassword, newPassword, newVaultFields } from './password.ts';
 import { iconOf, kindOf, preview, type View } from './viewer.ts';
 
 const LOCK_AFTER = 5 * 60_000;
-const MIN_PASSWORD = 12;
 
+/** `saved` is only there for a vault created in this page: false until the user has saved it. */
+type InPage = { name: string; blob: File; saved?: boolean };
 /** Where the container comes from; kept while locked, so that it can be unlocked again. */
-type Origin = { name: string; blob: File } | { name: string; stored: OpenedFile };
+type Origin = InPage | { name: string; stored: OpenedFile };
 
 type Screen = { kind: 'folder'; collection: Collection; dir: string } | { kind: 'file'; collection: Collection; path: string };
 
@@ -130,12 +133,8 @@ async function unlock(origin: Origin): Promise<void> {
 async function createVault(): Promise<EditableVault> {
   const { vault, stored } = await form({
     title: 'Créer un coffre',
-    intro: 'Personne ne pourra ouvrir le coffre sans ce mot de passe, et il ne peut pas être récupéré. Note-le en lieu sûr.',
-    fields: [
-      { name: 'password', label: 'Mot de passe', kind: 'password', hint: `Au moins ${MIN_PASSWORD} caractères. Cinq ou six mots au hasard font un très bon mot de passe.` },
-      { name: 'again', label: 'Le même, encore une fois', kind: 'password' },
-      { name: 'compress', label: 'Compresser les fichiers', kind: 'checkbox', hint: 'Utile pour les textes et les documents. Sans effet sur les photos et les vidéos.' },
-    ],
+    intro: WARNING,
+    fields: newVaultFields,
     action: 'Choisir l’emplacement…',
     async submit({ password, again, compress }) {
       checkPassword(password!, again!);
@@ -150,9 +149,46 @@ async function createVault(): Promise<EditableVault> {
   return vault;
 }
 
-function checkPassword(password: string, again: string): void {
-  if (password.length < MIN_PASSWORD) throw new VaultError('bad-name', `Il faut au moins ${MIN_PASSWORD} caractères.`);
-  if (password !== again) throw new VaultError('bad-name', 'Les deux saisies sont différentes.');
+// ─── Vault created in the browser ───────────────────────────────────────────
+
+const inPage = (): InPage | null => (locked && 'blob' in locked && locked.saved !== undefined ? locked : null);
+const isUnsaved = () => inPage()?.saved === false;
+
+const warnBeforeLeaving = (e: BeforeUnloadEvent) => {
+  if (isUnsaved()) e.preventDefault();
+};
+
+/** Nothing else has this vault yet. */
+async function giveUpUnsaved(): Promise<void> {
+  if (!isUnsaved()) return;
+  await confirm('Abandonner le nouveau coffre ?', `« ${locked!.name} » n’a pas été enregistré : il sera perdu.`, 'Abandonner', true);
+}
+
+async function save(origin: InPage): Promise<void> {
+  if (!(await saveFile(origin.blob))) throw new VaultError('bad-name', 'Le coffre n’est pas encore enregistré.');
+  origin.saved = true;
+  removeEventListener('beforeunload', warnBeforeLeaving);
+  render();
+  say('Vérifie que le coffre est bien enregistré avant de supprimer les originaux : ils sont toujours en clair sur cet appareil.');
+}
+
+async function createAndSave(): Promise<void> {
+  await giveUpUnsaved();
+  const { blob, vault } = await createInBrowser();
+  reset();
+  const origin: InPage = { name: blob.name, blob, saved: false };
+  locked = origin;
+  addEventListener('beforeunload', warnBeforeLeaving);
+  enter({ kind: 'folder', collection: vaultCollection(blob.name, vault), dir: '' });
+  // Browsers only allow saving right after a click or a touch.
+  await form({
+    title: 'Coffre prêt',
+    intro: `« ${blob.name} » (${formatSize(blob.size)}) est chiffré et vérifié, mais il n’existe encore que dans cette page.`,
+    fields: [],
+    action: 'Enregistrer',
+    dismiss: 'Plus tard',
+    submit: () => save(origin),
+  });
 }
 
 /** Forgets the keys and everything that was displayed. The container itself is always up to date on the disk. */
@@ -322,8 +358,7 @@ const changePassword = (vault: EditableVault) =>
     intro: 'Les copies déjà faites de ce coffre gardent l’ancien mot de passe.',
     fields: [
       { name: 'current', label: 'Mot de passe actuel', kind: 'password' },
-      { name: 'password', label: 'Nouveau mot de passe', kind: 'password', hint: `Au moins ${MIN_PASSWORD} caractères.` },
-      { name: 'again', label: 'Le même, encore une fois', kind: 'password' },
+      ...newPassword('Nouveau mot de passe'),
     ],
     action: 'Changer',
     async submit({ current, password, again }) {
@@ -362,8 +397,10 @@ function home(): HTMLElement {
       h('p', null, h('strong', null, origin.name), ' est verrouillé.'),
       button('Déverrouiller', 'lock', () => unlock(origin), 'primary'),
     );
+    if (isUnsaved()) box.append(button('Enregistrer le coffre', 'save', () => save(inPage()!)));
   }
   const openAny = async (accept?: string) => {
+    await giveUpUnsaved();
     const file = await pickFile(accept);
     if (file) await openBlob(file);
   };
@@ -378,7 +415,8 @@ function home(): HTMLElement {
     box.append(
       // No filter: phones grey out the types they do not know.
       button('Ouvrir un coffre ou une archive', 'folder', () => openAny(), origin ? '' : 'primary'),
-      h('p', { className: 'note' }, 'Le fichier reste sur cet appareil et s’ouvre en mémoire. Pour créer ou modifier un coffre, utilise l’application Windows ou Linux.'),
+      button('Créer un coffre', 'plus', createAndSave),
+      h('p', { className: 'note' }, 'Tes fichiers restent sur cet appareil. Pour modifier un coffre, utilise l’application Windows ou Linux.'),
     );
   }
   return box;
@@ -457,6 +495,7 @@ function folder({ collection, dir }: Extract<Screen, { kind: 'folder' }>): HTMLE
     breadcrumb(),
     h('div', { className: 'tools' },
       vault && button('Ajouter', 'plus', addMenu, 'primary'),
+      inPage() && button('Enregistrer le coffre', 'save', () => save(inPage()!), isUnsaved() ? 'primary' : ''),
       desktop && !vault && importButton(),
       desktop && button('Plus d’actions', 'more', vaultMenu, 'icon'),
       button(screens[0]!.collection.kind === 'vault' ? 'Verrouiller' : 'Fermer', 'lock', lock),
@@ -575,7 +614,7 @@ addEventListener('drop', (e) => {
   e.preventDefault();
   const file = e.dataTransfer?.files[0];
   // The desktop application receives the files itself.
-  if (file && !desktop && screens.length === 0 && !document.querySelector('dialog[open]')) void attempt(() => openBlob(file));
+  if (file && !desktop && screens.length === 0 && !document.querySelector('dialog[open]')) void attempt(async () => { await giveUpUnsaved(); await openBlob(file); });
 });
 
 function dropped(picked: Picked): void {

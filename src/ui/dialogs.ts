@@ -56,14 +56,18 @@ export interface Field {
 interface FormOptions<T> {
   title: string;
   intro?: string;
+  /** Shown before the fields. */
+  content?: HTMLElement;
   fields: Field[];
   action: string;
+  /** Label of the button that gives up. */
+  dismiss?: string;
   /** Runs while the form is still open; what it throws is shown in the form, which the user can correct. */
   submit(values: Record<string, string>): Promise<T> | T;
 }
 
 /** Opens a form and resolves with what `submit` returned, or rejects when the user cancels. */
-export async function form<T>({ title, intro, fields, action, submit }: FormOptions<T>): Promise<T> {
+export async function form<T>({ title, intro, content, fields, action, dismiss = 'Annuler', submit }: FormOptions<T>): Promise<T> {
   const inputs = new Map<string, HTMLInputElement | HTMLSelectElement>();
   const rows = fields.map((f) => {
     const id = `field-${f.name}`;
@@ -80,9 +84,9 @@ export async function form<T>({ title, intro, fields, action, submit }: FormOpti
     return h('div', { className: 'field' }, h('label', { htmlFor: id }, f.label), input, hint);
   });
   const error = h('p', { className: 'error', role: 'alert', hidden: true });
-  const cancel = h('button', { type: 'button', textContent: 'Annuler' });
+  const cancel = h('button', { type: 'button', textContent: dismiss });
   const ok = h('button', { className: 'primary', textContent: action });
-  const body = h('form', null, h('h2', null, title), intro && h('p', null, intro), ...rows, error, h('div', { className: 'actions' }, cancel, ok));
+  const body = h('form', null, h('h2', null, title), intro && h('p', null, intro), content, ...rows, error, h('div', { className: 'actions' }, cancel, ok));
   const dialog = h('dialog', null, body);
 
   let result: { value: T } | undefined;

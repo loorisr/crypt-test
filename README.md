@@ -2,10 +2,10 @@
 
 Un coffre de fichiers chiffré, dans un seul fichier `.coffre`.
 
-| | Lire | Créer et modifier |
-|---|---|---|
-| Application Windows et Linux | oui | oui |
-| Navigateur (PC, Android, iPhone) | oui | non |
+| | Lire | Créer | Modifier |
+|---|---|---|---|
+| Application Windows et Linux | oui | oui | oui |
+| Navigateur (PC, Android, iPhone) | oui | oui | non |
 
 Les fichiers s'ouvrent **dans** l'application, déchiffrés en mémoire : images, PDF, texte, audio, vidéo.
 Rien n'est envoyé sur Internet. Les archives ZIP (y compris protégées), 7z, RAR, TAR et leurs variantes s'ouvrent de
@@ -26,6 +26,8 @@ Windows 11, ajouté par l'installateur s'il manque) et WebKitGTK sous Linux.
   Chaque changement est enregistré tout de suite.
 - **Navigateur :** ouvrir la page, choisir le fichier. Elle fonctionne ensuite hors ligne et peut être ajoutée à l'écran
   d'accueil. Elle doit être servie en HTTPS (ou depuis `localhost`), sans quoi le navigateur bloque le chiffrement.
+  « Créer un coffre » chiffre les fichiers choisis dans la page, relit le résultat pour le vérifier, puis propose de
+  l'enregistrer. Pour y ajouter des fichiers ensuite, il faut l'application.
 - La compression se choisit à la création et se change dans le menu « … ». Elle est ignorée quand elle n'apporte rien.
 - Le coffre se verrouille après 5 minutes sans activité, et à la mise en veille (application).
 - L'espace des fichiers supprimés est récupéré automatiquement au-delà d'un certain volume, ou depuis le menu « … ».
@@ -43,6 +45,7 @@ L'application n'écrit jamais de donnée déchiffrée sur le disque, sauf avec �
 - **Mémoire copiée sur le disque par le système** (fichier d'échange, veille prolongée). Parade : chiffrer le disque avec
   BitLocker ou LUKS.
 - **Fichiers d'origine.** Ils restent en clair là où ils étaient. Les supprimer ne les efface pas toujours vraiment.
+  Un téléphone peut aussi en faire une copie temporaire quand on les choisit dans le navigateur.
 - **Fichiers exportés**, et tout ce que les autres programmes en font.
 - **Aperçu de la page** gardé par le téléphone dans la liste des applications. La page se masque quand elle passe en
   arrière-plan, mais rien ne garantit que ce soit toujours à temps. Un onglet de navigation privée est plus sûr.
@@ -85,6 +88,7 @@ node e2e/desktop.mjs                         # tout ce que l'application sait fa
 node e2e/leak.mjs desktop                    # cherche des données déchiffrées sur le disque
 node e2e/leak.mjs control                    # témoin : page web ordinaire, doit trouver des traces
 npm run build && node e2e/leak.mjs web       # la page web, avec Playwright (Linux)
+npm run build && node e2e/web.mjs            # création d'un coffre dans la page web, avec Playwright
 ```
 
 | Dossier | Contenu |

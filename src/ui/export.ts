@@ -23,6 +23,26 @@ async function pump(from: ReadableStream<Uint8Array>, progress: Progress, write:
   }
 }
 
+/** Right after a click or a touch: hands a file over to the user. False when they gave up. */
+export async function saveFile(file: File): Promise<boolean> {
+  const touch = matchMedia('(pointer: coarse)').matches;
+  if (touch && navigator.canShare?.({ files: [file] })) {
+    try {
+      await navigator.share({ files: [file] });
+      return true;
+    } catch (error) {
+      if ((error as Error).name === 'AbortError') return false;
+      throw error;
+    }
+  }
+  const link = document.createElement('a');
+  link.href = URL.createObjectURL(file);
+  link.download = file.name;
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(link.href), 60_000);
+  return true;
+}
+
 export async function exportFile(collection: Collection, item: Item): Promise<void> {
   const name = nameOf(item.path);
   await confirm(`Exporter « ${name} » ?`, WARNING, 'Exporter en clair');
@@ -77,20 +97,7 @@ export async function exportFile(collection: Collection, item: Item): Promise<vo
     intro: `« ${name} » (${formatSize(file.size)}) peut être enregistré.`,
     fields: [],
     action: 'Enregistrer',
-    async submit() {
-      const touch = matchMedia('(pointer: coarse)').matches;
-      if (touch && navigator.canShare?.({ files: [file] })) {
-        await navigator.share({ files: [file] }).catch((error: Error) => {
-          if (error.name !== 'AbortError') throw error;
-        });
-        return;
-      }
-      const link = document.createElement('a');
-      link.href = URL.createObjectURL(file);
-      link.download = name;
-      link.click();
-      setTimeout(() => URL.revokeObjectURL(link.href), 60_000);
-    },
+    submit: () => saveFile(file),
   });
 }
 

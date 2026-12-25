@@ -475,6 +475,12 @@ dialog .error {
   border-radius: 10px;
 }
 
+.choices {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
 .check {
   margin-top: 16px;
   display: grid;

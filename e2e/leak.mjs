@@ -30,6 +30,8 @@ const root = resolve(import.meta.dirname, '..');
 const work = mkdtempSync(join(tmpdir(), 'leak-'));
 const home = join(work, 'home');
 const temp = join(work, 'tmp');
+/** Samples given to the page to create a vault. */
+const originals = join(work, 'originals');
 mkdirSync(home);
 mkdirSync(temp);
 
@@ -186,7 +188,7 @@ function scan(when) {
   let [files, held, bytes] = [0, 0, 0];
   unread.clear();
   for (const path of recent()) {
-    if (path === vaultPath || path.startsWith(resolve(samplesDir)) || otherRun(path)) continue;
+    if (path === vaultPath || path.startsWith(originals) || path.startsWith(resolve(samplesDir)) || otherRun(path)) continue;
     const label = path.replace(work, '');
     if (path.includes(secret)) found.add(`${label}: file name`);
     const n = search(path, label, found);
@@ -315,6 +317,20 @@ if (mode === 'desktop') {
     enter: (name) => page.locator('.folder .open', { has: page.getByText(name, { exact: true }) }).click(),
     until: async (_what, script, value) => (await page.waitForFunction(script, value)).jsonValue(),
   });
+  // Creating a vault: only the originals, which were there before, may stay readable.
+  await page.getByRole('button', { name: 'Verrouiller' }).click();
+  mkdirSync(originals);
+  for (const { name, data } of samples) writeFileSync(join(originals, name), data);
+  await page.getByRole('button', { name: 'Créer un coffre' }).click();
+  const files = page.waitForEvent('filechooser');
+  await page.getByRole('button', { name: 'Choisir des fichiers' }).click();
+  await (await files).setFiles(samples.map(({ name }) => join(originals, name)));
+  await page.getByLabel('Mot de passe', { exact: true }).fill(password);
+  await page.getByLabel('Le même, encore une fois').fill(password);
+  await page.getByRole('button', { name: 'Créer le coffre' }).click();
+  const saved = page.waitForEvent('download');
+  await page.getByRole('dialog').getByRole('button', { name: 'Enregistrer' }).click();
+  console.log('vault created in the page:', (await saved).suggestedFilename());
   stop = async () => {
     await page.getByRole('button', { name: 'Verrouiller' }).click();
     await context.close();
