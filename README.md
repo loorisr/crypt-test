@@ -91,7 +91,7 @@ node e2e/desktop.mjs                         # tout ce que l'application sait fa
 node e2e/leak.mjs desktop                    # cherche des données déchiffrées sur le disque
 node e2e/leak.mjs control                    # témoin : page web ordinaire, doit trouver des traces
 npm run build && node e2e/leak.mjs web       # la page web, avec Playwright (Linux)
-npm run build && node e2e/web.mjs            # création d'un coffre dans la page web, avec Playwright
+npm run build && node e2e/web.mjs            # création d'un coffre et mise à jour de la page web, avec Playwright
 ```
 
 | Dossier | Contenu |

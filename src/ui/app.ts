@@ -643,5 +643,10 @@ if (!globalThis.crypto?.subtle) {
     });
   } else if (import.meta.env.PROD) {
     void navigator.serviceWorker?.register('sw.js');
+    // A new version has just been installed. Shown at once if nothing was touched yet, else the next time the page loads.
+    navigator.serviceWorker?.addEventListener('controllerchange', () => {
+      const untouched = navigator.userActivation?.hasBeenActive === false && screens.length === 0 && !document.querySelector('dialog[open]');
+      if (untouched) location.reload();
+    });
   }
 }

@@ -1,4 +1,4 @@
-// Creates a vault in the web page, on a phone and on a computer, and reads what was saved.
+// Creates a vault in the web page, on a phone and on a computer, and reads what was saved. Then publishes a new version.
 //
 //   npm run build && node e2e/web.mjs [folder for screenshots]
 //
@@ -31,10 +31,19 @@ const originals = {
 for (const [name, data] of Object.entries(originals)) writeFileSync(join(work, name), data);
 
 const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.wasm': 'application/wasm' };
+let edition = 1;
+const read = (path) => {
+  if (path === `/only-in-${edition}.txt`) return `edition ${edition}`;
+  const body = readFileSync(join(dist, path === '/' ? 'index.html' : path));
+  if (path === '/' || path === '/index.html') return String(body).replace('<html', `<html data-edition="${edition}"`);
+  if (path === '/sw.js') return String(body).replace('["./"', `["./","only-in-${edition}.txt"`).replace('`coffre-', `\`coffre-${edition}-`);
+  return body;
+};
 const server = createServer((req, res) => {
   const path = decodeURIComponent(new URL(req.url, 'http://x').pathname);
   try {
-    const body = readFileSync(join(dist, path === '/' ? 'index.html' : path));
+    const body = read(path);
+    res.setHeader('Cache-Control', 'max-age=600'); // as on GitHub Pages
     res.setHeader('Content-Type', TYPES[extname(path)] ?? (path === '/' ? 'text/html' : 'application/octet-stream'));
     res.end(body);
   } catch {
@@ -146,7 +155,49 @@ async function check(name, options, phone) {
   console.log(`ok   ${name}`);
 }
 
+async function update() {
+  const context = await browser.newContext();
+  const url = `http://localhost:${server.address().port}/`;
+  const shown = (page) => page.locator('html').getAttribute('data-edition');
+  const busy = await context.newPage();
+  busy.setDefaultTimeout(8_000);
+  await busy.goto(url);
+  await busy.evaluate(() => navigator.serviceWorker.ready);
+  await busy.reload();
+  await busy.getByRole('button', { name: 'Créer un coffre' }).click();
+  await busy.getByLabel('Mot de passe', { exact: true }).fill(password);
+  let reloads = 0;
+  busy.on('load', () => reloads++);
+
+  edition = 2;
+  const idle = await context.newPage();
+  await idle.goto(url);
+  // Nobody touched this one: it shows the new version by itself.
+  await idle.waitForEvent('load', { timeout: 8_000 });
+  assert.equal(await shown(idle), '2');
+  // This one is in use: it stays as it is, and still finds its own files.
+  assert.equal(await busy.getByLabel('Mot de passe', { exact: true }).inputValue(), password);
+  assert.equal(await busy.evaluate(async () => (await fetch('only-in-1.txt')).text()), 'edition 1');
+  assert.equal(reloads, 0);
+  await busy.reload();
+  assert.equal(await shown(busy), '2');
+
+  await context.setOffline(true);
+  await busy.reload();
+  await busy.getByRole('button', { name: 'Créer un coffre' }).waitFor();
+  assert.equal(await shown(busy), '2');
+  await context.close();
+  edition = 1;
+  console.log('ok   nouvelle version');
+}
+
 let failed = false;
+try {
+  await update();
+} catch (error) {
+  failed = true;
+  console.log('FAILED nouvelle version', error.stack.slice(0, 900));
+}
 for (const [name, options, phone] of [['telephone', devices['Pixel 7'], true], ['iphone', devices['iPhone 15'], true], ['ordinateur', { viewport: { width: 1000, height: 720 } }, false]]) {
   try {
     await check(name, options, phone);
